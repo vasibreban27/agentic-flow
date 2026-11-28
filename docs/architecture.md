@@ -1,0 +1,67 @@
+# Foundation architecture
+
+A strict TypeScript/ESM modular monolith. Node built-ins provide processes, Git
+invocation, hashing and filesystem storage. Zod is the sole runtime dependency.
+A small explicit CLI parser avoids a framework for five commands.
+
+The CLI is the composition root. It supplies a fake adapter and local storage;
+core contracts never import an adapter or CLI. The fake adapter implements the
+provider-neutral interface and returns scripted, untrusted output with unknown
+usage. Validation remains at the caller boundary. It refuses write/MCP requests.
+Real provider IDs, model names, event parsers and capability enforcement belong
+to M2 adapters, not core.
+
+## Data contracts
+
+`src/core/contracts/schemas.ts` owns strict version-1 schemas for configuration,
+tasks/plans, usage, task/review reports, approval and state. Unknown fields fail.
+`npm run schemas` generates draft-7 JSON Schema into `schemas/`; do not edit those
+artifacts. Structural JSON Schema alone cannot enforce dependency graphs or safe
+filesystem paths. Provider-compatible schema restrictions need M2 fixtures; no
+cross-provider compatibility claim is made for the generated schemas yet.
+
+Plans use repository-relative forward-slash paths, complete Git commit IDs,
+dependency/check identifiers, owned paths, acceptance criteria and optional-in-
+meaning structured decisions (represented by an empty array when absent).
+Check definitions use executable + args + cwd + timeout, never shell strings.
+Arguments remain literal; command semantics still require human review. No checks
+are executed in M1. Usage has explicit nullable fields; unavailable is not zero.
+Task reports are worker claims; a later engine must obtain independent evidence.
+Stop reasons are represented but gain state-machine transitions only in M3.
+
+## Approval and storage
+
+The only implemented transition is `draft -> approved`. The canonical hash sorts
+object keys, preserves array order and uses SHA-256 over validated JSON. State
+binds plan ID/content, complete config and base commit. Approval repeats those
+bindings in the same atomic state file; there is no separate approval-file crash
+window. Reads validate records and current HEAD. No transition to execution exists.
+
+`.flow/config.json`, `.flow/plans/<id>.json` and `.flow/state/<id>.json` are bounded
+JSON. The CLI never overwrites an existing plan ID or config. A short project
+mutation lock serializes init/draft/approve operations. Temporary files use exclusive
+creation, private permissions and file sync, then rename; POSIX also syncs the
+directory. Windows atomic replacement is tested, but universal power-loss durability
+is not guaranteed. Interrupted temporary files never become authoritative state.
+
+## Trust boundaries
+
+- Plan/config/provider outputs are untrusted inputs. Graph and path checks run
+  before draft storage and again before approval/status.
+- Existing ancestors are resolved for new paths. Symlinks/junctions, traversal,
+  Windows ADS/device names and protected paths fail closed. No sensitive override
+  exists yet. This cannot prevent concurrent hostile filesystem mutation.
+- No automatic installs, inherited auth environment, raw transcript logs, provider
+  calls or implicit network operations exist in the implemented application.
+- Process execution uses `spawn` with `shell: false`, argument arrays, bounded
+  stdin and combined output, finite timeouts and AbortSignal cancellation. Windows
+  script wrappers are rejected. Executables resolve from absolute PATH entries
+  before spawn, preventing implicit Windows cwd lookup. Output-limit and spawn
+  failure are distinct results.
+- POSIX process groups are the supported cancellation mechanism. Windows tree
+  cleanup is best effort and visibly unverified. Neither establishes sandboxing.
+- `doctor` records installation/version and advertised help flags. It never claims
+  auth, sandbox, hooks or MCP isolation based on help text. It launches no model.
+
+M2 adds actual adapter implementations and fixtures. M3 adds workflow, context,
+discovery and resume. M4 adds worktree/integration safety; none are stubbed here.

@@ -1,0 +1,80 @@
+# Agentic Flow
+
+A local-first, provider-agnostic software engineering toolkit. Deterministic code
+will own execution, approval and evidence; existing coding-agent CLIs will supply
+reasoning. Target projects can use any language or framework.
+
+This repository implements the **M0/M1 foundation only**. The current `plan`
+command returns a deterministic demonstration fixture; it does not plan or
+implement real work. No model is invoked by any implemented command.
+
+## Development
+
+Node.js 22.13+ and Git are required. WSL2/Linux is the first intended runtime for
+future provider execution. The deterministic foundation is also tested on native
+Windows; this does not establish native provider isolation or process-tree cleanup.
+
+```sh
+npm ci --ignore-scripts
+npm run check
+npm run schemas
+node dist/cli/index.js --help
+node dist/cli/index.js doctor
+```
+
+Run tests in disposable local repositories. Tests need permission to create
+symlinks (junctions on Windows); the POSIX process-group test runs only on POSIX.
+Tests never require credentials, provider installations or paid model calls.
+Root dependencies and the npm lockfile are pinned. Installation scripts are disabled.
+
+## Try the foundation
+
+Inside a disposable Git repository with at least one commit:
+
+```sh
+node /absolute/path/to/agentic-flow/dist/cli/index.js init
+node /absolute/path/to/agentic-flow/dist/cli/index.js plan "Demo task" --provider fake --id demo
+# Inspect .flow/plans/demo.json and .flow/config.json before approval.
+node /absolute/path/to/agentic-flow/dist/cli/index.js approve demo
+node /absolute/path/to/agentic-flow/dist/cli/index.js status demo
+```
+
+Use an absolute Windows path instead when running PowerShell. `init` writes only
+Flow-owned artifacts. Its `.flow/.gitignore` ignores all Flow artifacts, including
+itself; existing project instructions, ignore files and provider settings are preserved.
+Checks and MCP servers are empty by default. The fake fixture owns `example.txt`
+but never creates or edits it. Approval grants no execution capability in M1.
+
+Plan IDs are unique; rerunning with the same ID fails. Approval binds the validated
+plan, complete configuration and current base commit. Changes invalidate status
+and approval: create a new draft with a new ID after review. This is a local
+integrity gate, not a cryptographic signature or protection against hostile local writers.
+`doctor` probes version/help commands only and labels enforcement as unverified.
+Errors go to stderr with nonzero exit status; commands otherwise print JSON.
+
+## Recovery and limits
+
+JSON replacement uses same-directory private temporary files and rename. A crash
+before rename leaves the previous snapshot; abandoned `*.tmp` files are ignored.
+A crash between plan and draft writes leaves an incomplete draft, which fails
+closed and reserves that plan ID. Use a new ID; recovery/resume automation is M3.
+
+The exclusive `.flow/state/mutation.lock` prevents cooperating CLI writers. If a
+crash leaves it behind, confirm that no Flow invocation is active, inspect the
+stored PID and artifacts, and remove only that lock manually. Never remove an
+active lock. No automatic stale-lock guessing or JSON repair is provided.
+
+No real adapters, scheduler, worktrees, build/verify/resume, native hooks or MCP
+integration are implemented. No commands execute configured checks yet. Paths
+are conservative and reject all symlinks and sensitive paths, including secret
+example files; sensitive task exceptions will require an explicit later policy.
+Process execution is shell-free, bounded and uses a minimal environment, which
+is **not a sandbox**. Windows cancellation attempts `taskkill /T /F` and reports
+cleanup as unverified. POSIX cancellation kills the dedicated process group;
+hostile descendants that detach require a real sandbox.
+
+See the [specification](docs/AGENTIC_FLOW_MVP.md),
+[foundation plan](docs/foundation-plan.md), [architecture](docs/architecture.md),
+[M0 observations](docs/m0-toolchain.md), [verification](docs/verification.md)
+and [decisions](docs/decisions/0001-foundation.md).
+The owner has not selected a license; the npm package remains private.

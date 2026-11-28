@@ -1,0 +1,167 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "properties": {
+    "schemaVersion": {
+      "type": "number",
+      "const": 1
+    },
+    "defaultProvider": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
+    },
+    "routing": {
+      "type": "object",
+      "properties": {
+        "planner": {
+          "type": "string",
+          "enum": [
+            "economy",
+            "balanced",
+            "advanced"
+          ]
+        },
+        "developer": {
+          "type": "string",
+          "enum": [
+            "economy",
+            "balanced",
+            "advanced"
+          ]
+        },
+        "reviewer": {
+          "type": "string",
+          "enum": [
+            "economy",
+            "balanced",
+            "advanced"
+          ]
+        }
+      },
+      "required": [
+        "planner",
+        "developer",
+        "reviewer"
+      ],
+      "additionalProperties": false
+    },
+    "execution": {
+      "type": "object",
+      "properties": {
+        "maxParallel": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2
+        },
+        "maxAttemptsPerTask": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2
+        },
+        "maxReviewFixRounds": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "maxAgentCalls": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "maxRunMinutes": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1440
+        },
+        "taskTimeoutMinutes": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1440
+        },
+        "targetContextTokens": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 100000
+        }
+      },
+      "required": [
+        "maxParallel",
+        "maxAttemptsPerTask",
+        "maxReviewFixRounds",
+        "maxAgentCalls",
+        "maxRunMinutes",
+        "taskTimeoutMinutes",
+        "targetContextTokens"
+      ],
+      "additionalProperties": false
+    },
+    "checks": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "executable": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "args": {
+            "maxItems": 128,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 8192
+            }
+          },
+          "cwd": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "timeoutSeconds": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 86400
+          }
+        },
+        "required": [
+          "executable",
+          "args",
+          "cwd",
+          "timeoutSeconds"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "mcp": {
+      "type": "object",
+      "properties": {
+        "enabledServers": {
+          "maxItems": 256,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
+          }
+        }
+      },
+      "required": [
+        "enabledServers"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "defaultProvider",
+    "routing",
+    "execution",
+    "checks",
+    "mcp"
+  ],
+  "additionalProperties": false
+}

@@ -1,0 +1,25 @@
+{
+  "name": "agentic-flow",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Local-first, provider-agnostic engineering workflow foundation",
+  "engines": { "node": ">=22.13.0" },
+  "bin": { "flow": "dist/cli/index.js" },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "test": "vitest run",
+    "check": "npm run lint && npm run typecheck && npm test && npm run build",
+    "schemas": "npm run build && node dist/cli/schemas.js"
+  },
+  "dependencies": { "zod": "4.1.13" },
+  "devDependencies": {
+    "@types/node": "22.19.1",
+    "eslint": "10.16.0",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.74.0",
+    "vitest": "4.0.14"
+  }
+}

@@ -1,0 +1,117 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "properties": {
+    "schemaVersion": {
+      "type": "number",
+      "const": 1
+    },
+    "taskId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
+    },
+    "outcome": {
+      "type": "string",
+      "enum": [
+        "done",
+        "failed",
+        "blocked"
+      ]
+    },
+    "summary": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 8192
+    },
+    "filesClaimed": {
+      "maxItems": 256,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 1024
+      }
+    },
+    "evidence": {
+      "maxItems": 64,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "criterion": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 8192
+          },
+          "evidence": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 8192
+          }
+        },
+        "required": [
+          "criterion",
+          "evidence"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "concerns": {
+      "maxItems": 64,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 8192
+      }
+    },
+    "stopReason": {
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": [
+            "scope",
+            "decision",
+            "blocked",
+            "limit"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "blockerCode": {
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": [
+            "NOT_INSTALLED",
+            "AUTH_REQUIRED",
+            "RATE_LIMIT",
+            "TIMEOUT",
+            "INVALID_OUTPUT",
+            "POLICY_DENIED",
+            "UNSUPPORTED_CAPABILITY",
+            "PROCESS_FAILED"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "taskId",
+    "outcome",
+    "summary",
+    "filesClaimed",
+    "evidence",
+    "concerns",
+    "stopReason",
+    "blockerCode"
+  ],
+  "additionalProperties": false
+}

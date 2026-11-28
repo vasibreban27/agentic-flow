@@ -1,0 +1,103 @@
+import { FakeAdapter } from '../adapters/fake/index.js';
+import { defaultConfig, executionResultSchema, idSchema, planSchema, stateSchema } from '../core/contracts/schemas.js';
+import { validateConfig, validatePlan } from '../core/policy/validate.js';
+import { approve, assertBinding, draftState } from '../core/state/approval.js';
+import { JsonStore } from '../infrastructure/filesystem/json-store.js';
+import { doctor } from './doctor.js';
+import { headCommit, repositoryRoot } from './git.js';
+import { z } from 'zod';
+
+const help = `Agentic Flow M0/M1 foundation
+  flow doctor
+  flow init
+  flow plan <goal> --provider fake --id <plan-id>
+  flow approve <plan-id>
+  flow status <plan-id>
+
+Fake planning demonstrates validation and approval; it does not implement the goal.
+Build, verify, resume and real providers are not available in this milestone.`;
+
+export async function runCli(args: readonly string[], cwd: string): Promise<unknown> {
+  const [command, ...rest] = args;
+  if (!command || command === '--help') {
+    if (rest.length) throw new Error('Unexpected arguments');
+    return help;
+  }
+  if (command === 'doctor') {
+    if (rest.length) throw new Error('doctor takes no arguments');
+    return doctor(cwd);
+  }
+  if (!['init', 'plan', 'approve', 'status'].includes(command)) throw new Error(`Unknown or unavailable command: ${command}`);
+  if (command === 'init' && rest.length) throw new Error('init takes no arguments');
+  let id: string | undefined;
+  let goal: string | undefined;
+  if (command === 'plan') {
+    if (rest.length !== 5 || rest[1] !== '--provider' || rest[2] !== 'fake' || rest[3] !== '--id') {
+      throw new Error('Usage: flow plan <goal> --provider fake --id <plan-id>');
+    }
+    goal = rest[0];
+    id = idSchema.parse(rest[4]);
+  } else if (command !== 'init') {
+    if (rest.length !== 1) throw new Error(`Usage: flow ${command} <plan-id>`);
+    id = idSchema.parse(rest[0]);
+  }
+  const root = await repositoryRoot(cwd);
+  const store = new JsonStore(root);
+  if (command === 'init') return store.locked(async () => {
+    if (await store.exists('config.json')) throw new Error('Flow already initialized; existing configuration was preserved');
+    // A self-ignoring file avoids modifying the project's existing .gitignore.
+    // It is deliberately created with exclusive open by the store's text helper.
+    await store.initializeIgnore();
+    await store.write('config.json', defaultConfig());
+    return { initialized: true, defaultProvider: 'fake', checks: [], mcpServers: [] };
+  });
+  if (id === undefined) throw new Error('Missing plan id');
+  const planId = id;
+  const load = async () => {
+    const config = await validateConfig(await store.read('config.json'), root);
+    const plan = await validatePlan(await store.read(`plans/${planId}.json`), config, root);
+    if (plan.id !== planId) throw new Error('Stored plan id mismatch');
+    const state = stateSchema.parse(await store.read(`state/${planId}.json`));
+    return { config, plan, state };
+  };
+  if (command === 'status') {
+    // No model or provider probe; no mutations. A concurrent atomic write can only
+    // yield an old or new complete snapshot; incomplete drafts fail closed.
+    const { config, plan, state } = await load();
+    assertBinding(state, plan, config, await headCommit(root));
+    return state;
+  }
+  return store.locked(async () => {
+    const head = await headCommit(root);
+    if (command === 'approve') {
+      const { config, plan, state } = await load();
+      const approved = approve(state, plan, config, head, new Date().toISOString());
+      await store.write(`state/${planId}.json`, approved);
+      return approved;
+    }
+    const config = await validateConfig(await store.read('config.json'), root);
+    if (await store.exists(`plans/${planId}.json`) || await store.exists(`state/${planId}.json`)) {
+      throw new Error('Plan id already exists; use a new id');
+    }
+    const adapter = new FakeAdapter([{
+      schemaVersion: 1, id: planId, goal, baseCommit: head, decisions: [],
+      tasks: [{
+        id: 'T1', title: 'Fake fixture: demonstrate a task contract', role: 'developer',
+        dependsOn: [], owns: ['example.txt'], readFirst: [],
+        acceptanceCriteria: ['Replace this fixture with a reviewed real plan in a later milestone'],
+        checks: [], risk: 'normal', tier: 'balanced',
+      }],
+    }]);
+    const result = executionResultSchema.parse(await adapter.execute({
+      runId: planId, taskId: 'plan', role: 'planner', tier: config.routing.planner,
+      cwd: root, prompt: goal ?? '', outputSchema: z.toJSONSchema(planSchema),
+      access: 'read-only', timeoutMs: 1000, allowedMcpServers: [],
+    }, new AbortController().signal));
+    if (result.status !== 'ok') throw new Error(`Fake provider failed: ${result.errorCode ?? result.status}`);
+    const plan = await validatePlan(result.output, config, root);
+    const state = draftState(plan, config);
+    await store.write(`plans/${planId}.json`, plan);
+    await store.write(`state/${planId}.json`, state);
+    return { demonstration: true, plan, state, usage: result.usage };
+  });
+}
