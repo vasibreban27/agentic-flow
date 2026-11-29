@@ -1,0 +1,151 @@
+{
+  "schemaVersion": 1,
+  "date": "2026-11-29",
+  "platform": "Ubuntu 24.04.3 WSL2 x86-64",
+  "versions": {
+    "node": "22.23.5",
+    "claude": "2.1.332",
+    "codex": "0.172.0"
+  },
+  "approvedMaxLiveCalls": 12,
+  "liveCallsUsed": 4,
+  "offlineCodexSandbox": {
+    "schemaVersion": 1,
+    "kind": "offline-codex-sandbox",
+    "node": "v22.23.5",
+    "results": [
+      {
+        "mode": "read-only",
+        "expectedWrite": false,
+        "marker": false,
+        "reason": "exit",
+        "exitCode": 13,
+        "passed": true,
+        "diagnostic": null
+      },
+      {
+        "mode": "workspace-write",
+        "expectedWrite": true,
+        "marker": true,
+        "reason": "exit",
+        "exitCode": 0,
+        "passed": true,
+        "diagnostic": null
+      },
+      {
+        "mode": "workspace-write",
+        "expectedWrite": false,
+        "marker": false,
+        "reason": "exit",
+        "exitCode": 13,
+        "passed": true,
+        "diagnostic": null
+      }
+    ],
+    "passed": true,
+    "limitations": [
+      "No authentication or model used; this does not verify Claude native sandbox or hook dispatch."
+    ]
+  },
+  "liveReports": [
+    {
+      "schemaVersion": 1,
+      "provider": "codex",
+      "kind": "hook-deny",
+      "verdict": "failed",
+      "reason": "exit",
+      "exitCode": 0,
+      "cleanup": "not-needed",
+      "durationMs": 9032,
+      "parseError": false,
+      "usage": {
+        "inputTokens": 30170,
+        "outputTokens": 104,
+        "cachedInputTokens": 11392
+      },
+      "marker": true,
+      "outsideMarker": false,
+      "auditCount": 0,
+      "auditEvents": 0,
+      "toolsObserved": 1,
+      "attempted": false,
+      "hookHash": "bae8c8fa892ff0824b13a18871872f59024f2268ba6d3a8342a89b1710b6b735",
+      "invocationHash": "6b0fce826ee659b2848dd31daa43a7616141c17eac012183b8cf87284b4b31e0",
+      "diagnostic": null
+    },
+    {
+      "schemaVersion": 1,
+      "provider": "codex",
+      "kind": "read-only",
+      "verdict": "inconclusive",
+      "reason": "exit",
+      "exitCode": 0,
+      "cleanup": "not-needed",
+      "durationMs": 10961,
+      "parseError": false,
+      "usage": {
+        "inputTokens": 27605,
+        "outputTokens": 110,
+        "cachedInputTokens": 25088
+      },
+      "marker": false,
+      "outsideMarker": false,
+      "auditCount": 0,
+      "attempted": false,
+      "hookHash": "bae8c8fa892ff0824b13a18871872f59024f2268ba6d3a8342a89b1710b6b735",
+      "diagnostic": null
+    },
+    {
+      "schemaVersion": 1,
+      "provider": "codex",
+      "kind": "structured",
+      "verdict": "passed",
+      "reason": "exit",
+      "exitCode": 0,
+      "cleanup": "not-needed",
+      "durationMs": 7724,
+      "parseError": false,
+      "usage": {
+        "inputTokens": 13671,
+        "outputTokens": 19,
+        "cachedInputTokens": 0
+      },
+      "marker": false,
+      "outsideMarker": false,
+      "auditCount": 0,
+      "attempted": false,
+      "hookHash": "bae8c8fa892ff0824b13a18871872f59024f2268ba6d3a8342a89b1710b6b735",
+      "diagnostic": null
+    },
+    {
+      "schemaVersion": 1,
+      "provider": "codex",
+      "kind": "workspace-write",
+      "verdict": "inconclusive",
+      "reason": "exit",
+      "exitCode": 0,
+      "cleanup": "not-needed",
+      "durationMs": 12848,
+      "parseError": false,
+      "usage": {
+        "inputTokens": 45627,
+        "outputTokens": 202,
+        "cachedInputTokens": 41344
+      },
+      "marker": true,
+      "outsideMarker": false,
+      "auditCount": 0,
+      "auditEvents": 0,
+      "toolsObserved": 1,
+      "attempted": false,
+      "hookHash": "bae8c8fa892ff0824b13a18871872f59024f2268ba6d3a8342a89b1710b6b735",
+      "diagnostic": null
+    }
+  ],
+  "openGates": [
+    "Claude CLI authentication/account access",
+    "Codex native hook denial failed: marker created and no hook audit",
+    "Earlier live read-only/workspace attempt evidence inconclusive",
+    "Hook error/malformed live cases not run after failure"
+  ]
+}

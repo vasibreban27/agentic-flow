@@ -111,9 +111,15 @@ export async function runProcess(request: ProcessRequest): Promise<ProcessResult
     child.stderr.on('data', (chunk: Buffer) => capture(chunk, stderr));
     child.once('error', () => { reason = 'spawn-error'; finish(null); });
     child.once('close', code => finish(code));
-    child.stdin.on('error', () => stop('io-error'));
+    const hasInput = (request.stdin?.length ?? 0) > 0;
+    child.stdin.on('error', (error: NodeJS.ErrnoException) => {
+      // A fast command can close its pipe before EOF is delivered. With no
+      // payload there is no lost input, so EPIPE must not turn exit 0 into failure.
+      if (hasInput || error.code !== 'EPIPE') stop('io-error');
+    });
     child.stdout.on('error', () => stop('io-error'));
     child.stderr.on('error', () => stop('io-error'));
-    child.stdin.end(request.stdin ?? '');
+    if (hasInput) child.stdin.end(request.stdin);
+    else child.stdin.end();
   });
 }

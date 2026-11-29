@@ -10,7 +10,7 @@ implement real work. No model is invoked by any implemented command.
 
 ## Development
 
-Node.js 22.13+ and Git are required. WSL2/Linux is the first intended runtime for
+Node.js 22.13+, Git and Python 3.12+ (for M0 setup tests) are required. WSL2/Linux is the first intended runtime for
 future provider execution. The deterministic foundation is also tested on native
 Windows; this does not establish native provider isolation or process-tree cleanup.
 
@@ -75,6 +75,13 @@ hostile descendants that detach require a real sandbox.
 
 See the [specification](docs/AGENTIC_FLOW_MVP.md),
 [foundation plan](docs/foundation-plan.md), [architecture](docs/architecture.md),
-[M0 observations](docs/m0-toolchain.md), [verification](docs/verification.md)
+[M0 observations](docs/m0-followup.md), [verification](docs/verification.md)
 and [decisions](docs/decisions/0001-foundation.md).
 The owner has not selected a license; the npm package remains private.
+
+## M0 diagnostics
+
+The opt-in spike in `scripts/m0/` is separate from the Flow CLI. It prepares
+version-pinned Linux tools and disposable structured-output, sandbox and hook
+probes. Setup and live model calls each require explicit user approval; they
+never run as part of `flow doctor` or CI. See the [setup and smoke runbook](docs/m0-smoke-plan.md).

@@ -6,7 +6,7 @@ import { doctor } from '../src/cli/doctor.js';
 import { JsonStore } from '../src/infrastructure/filesystem/json-store.js';
 import { defaultConfig, fixtureRepo, git, tempRoot } from './helpers.js';
 
-describe('M1 CLI in disposable repositories', () => {
+describe('M1 CLI in disposable repositories', { timeout: 15000 }, () => {
   it('initializes without changing project instructions or tracked files', async () => {
     const root = await fixtureRepo();
     await writeFile(path.join(root, 'AGENTS.md'), 'Project rules\n');

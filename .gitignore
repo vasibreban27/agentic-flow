@@ -4,3 +4,4 @@ coverage/
 .flow/
 .idea/
 *.tsbuildinfo
+__pycache__/

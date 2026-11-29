@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "platform": "linux-x64",
+  "node": {
+    "version": "22.23.5",
+    "url": "https://nodejs.org/dist/v22.23.5/node-v22.23.5-linux-x64.tar.xz",
+    "sha256": "cdeb8670a0c81f51b4dc4ac61919f9b1ad917b304bf8221eb939570663d240f8"
+  },
+  "claude": {
+    "version": "2.1.332",
+    "baseUrl": "https://downloads.claude.ai/claude-code-releases/2.1.332",
+    "sha256": "a2df1f41bb00250992926420d0063f89b127cb81abdd284dbefb80c50ff1d026",
+    "signingFingerprint": "31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE"
+  },
+  "codex": { "package": "@openai/codex", "version": "0.172.0" },
+  "ubuntuPackages": ["bubblewrap", "socat"]
+}

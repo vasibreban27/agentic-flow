@@ -85,3 +85,10 @@ it('leaves no timeout after a successful exit', async () => {
   expect((await runProcess({ executable: process.execPath, args: ['-e', script], cwd: root, timeoutMs: 3000 })).reason).toBe('exit');
   expect(await readFile(marker, 'utf8')).toBe('ok');
 });
+it.skipIf(process.platform === 'win32')('does not classify fast native exits as stdin failures when there is no payload', async () => {
+  const root = await tempRoot();
+  for (let attempt = 0; attempt < 100; attempt++) {
+    const result = await runProcess({ executable: '/usr/bin/true', args: [], cwd: root, timeoutMs: 3000 });
+    expect(result).toMatchObject({ reason: 'exit', exitCode: 0, cleanup: 'not-needed' });
+  }
+}, 10000);

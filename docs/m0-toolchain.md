@@ -1,5 +1,9 @@
 # M0 toolchain observations
 
+Historical initial inventory below. The approved Linux setup has since been
+installed and verified; see [current M0 follow-up](m0-followup.md). Live gates
+remain blocked by Claude account access and the observed Codex hook-denial failure.
+
 Observed 2026-11-29 (Europe/Bucharest) in the Codex desktop Windows session.
 
 | Component | Observed version/result | Meaning |

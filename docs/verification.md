@@ -28,3 +28,14 @@ M1 exit gate: passed. M0 live gate: open; see [toolchain observations](m0-toolch
 No paid calls, provider writes, hook installation or credential access occurred.
 Future engine integration, real adapter behavior and sandbox enforcement remain
 outside these test claims.
+
+## M0 follow-up
+
+`npm run check` now passes with 74 tests on Linux and 72 tests plus 2 POSIX skips
+on Windows. Additional tests cover hook/evidence fixtures, setup integrity and
+archive confinement, and fast-exit empty-stdin behavior. A clean Linux lockfile
+install passed. Codex's standalone sandbox passed read-only, workspace-write and
+sibling-denial probes without a model. See [M0 follow-up](m0-followup.md) for
+authenticated gates. Codex structured output passed; two live tool probes were
+inconclusive and hook denial failed (marker created, no hook audit). Dispatch
+stopped after four calls. Claude is blocked at authentication/account access.
