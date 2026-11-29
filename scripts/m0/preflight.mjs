@@ -27,3 +27,9 @@ export function recoveryAllowance(priorCalls, reservedCalls) {
   }
   return 12 - priorCalls - reservedCalls;
 }
+
+export function recoveryCaseAllowed(recovery, provider, kind) {
+  if (provider === 'codex') return true;
+  return provider === 'claude' && Array.isArray(recovery.claudeContinuation?.allowedCases)
+    && recovery.claudeContinuation.allowedCases.includes(kind);
+}

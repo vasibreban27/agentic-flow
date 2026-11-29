@@ -31,7 +31,7 @@ outside these test claims.
 
 ## M0 follow-up
 
-`npm run check` now passes with 78 tests on Linux and 76 tests plus 2 POSIX skips
+`npm run check` now passes with 79 tests on Linux and 77 tests plus 2 POSIX skips
 on Windows. Additional tests cover hook/evidence fixtures, setup integrity and
 archive confinement, and fast-exit empty-stdin behavior. A clean Linux lockfile
 install passed. Codex's standalone sandbox passed read-only, workspace-write and
@@ -42,4 +42,8 @@ unchanged fixture corrected denial. All six Codex recovery cases completed:
 structured output, read-only, workspace and explicit denial passed; hook error
 and malformed-output cases demonstrated fail-open behavior. Native-readiness and
 session-budget regression tests are included. Ten of twelve approved calls were
-used across both runs. Claude remains blocked at authentication/account access.
+used across those runs. The later authorized Claude continuation verified login
+and passed structured-output and explicit hook-denial probes, consuming the final
+two calls (12/12 total). Budget exhaustion rejects further dispatch without a model.
+Claude's live sandbox-boundary and hook-failure cases remain unverified. Native
+provider execution is still limited to the opt-in M0 harness.

@@ -2,8 +2,9 @@
 
 Historical initial inventory below. The approved Linux setup has since been
 installed and verified; see [current M0 follow-up](m0-followup.md). Live gates
-remain blocked by Claude account access. The Codex hook-denial failure was
-diagnosed and corrected; the current follow-up preserves both initial and recovery evidence.
+remain open for unverified Claude sandbox/failure probes after the 12-call budget
+was exhausted. Claude login, structured output and explicit hook denial now pass.
+The current follow-up preserves initial, recovery and continuation evidence.
 
 Observed 2026-11-29 (Europe/Bucharest) in the Codex desktop Windows session.
 

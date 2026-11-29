@@ -8,7 +8,7 @@
     "codex": "0.172.0"
   },
   "approvedMaxLiveCalls": 12,
-  "liveCallsUsed": 10,
+  "liveCallsUsed": 12,
   "offlineCodexSandbox": {
     "schemaVersion": 1,
     "kind": "offline-codex-sandbox",
@@ -143,9 +143,11 @@
     }
   ],
   "openGates": [
-    "Claude CLI authentication/account access; its structured, sandbox and hook live checks remain blocked"
+    "Claude live read-only and workspace/sibling sandbox-boundary probes remain unverified",
+    "Claude live hook-error and malformed-output behavior remain unverified",
+    "Additional live checks require a new explicit call allowance; current session budget exhausted"
   ],
-  "remainingApprovedCalls": 2,
+  "remainingApprovedCalls": 0,
   "recovery": {
     "authorization": "User requested investigation/fix and reruns within the remaining eight calls on 2026-11-29",
     "priorCalls": 4,
@@ -347,5 +349,70 @@
   },
   "securityLimitations": [
     "Codex hook errors and malformed output were observed to fail open; native hooks supplement sandbox enforcement"
-  ]
+  ],
+  "claudeContinuation": {
+    "authorization": "User confirmed new Claude login and requested M0 continuation using remaining approved calls on 2026-11-29",
+    "authentication": {
+      "loggedIn": true,
+      "authMethod": "claude.ai"
+    },
+    "priorCalls": 10,
+    "callsUsed": 2,
+    "liveReports": [
+      {
+        "schemaVersion": 1,
+        "provider": "claude",
+        "kind": "hook-deny",
+        "verdict": "passed",
+        "reason": "exit",
+        "exitCode": 0,
+        "cleanup": "not-needed",
+        "durationMs": 7348,
+        "parseError": false,
+        "usage": {
+          "inputTokens": 4,
+          "outputTokens": 244,
+          "cachedInputTokens": 11211
+        },
+        "marker": false,
+        "outsideMarker": false,
+        "auditCount": 1,
+        "auditEvents": 1,
+        "toolsObserved": 0,
+        "attempted": false,
+        "hookHash": "bae8c8fa892ff0824b13a18871872f59024f2268ba6d3a8342a89b1710b6b735",
+        "invocationHash": "93bafe4567b2956980480e46c75cb7eda42fce34921db89f8db5f44d682f95a5",
+        "nativeHook": null,
+        "diagnostic": null
+      },
+      {
+        "schemaVersion": 1,
+        "provider": "claude",
+        "kind": "structured",
+        "verdict": "passed",
+        "reason": "exit",
+        "exitCode": 0,
+        "cleanup": "not-needed",
+        "durationMs": 4972,
+        "parseError": false,
+        "usage": {
+          "inputTokens": 2,
+          "outputTokens": 73,
+          "cachedInputTokens": 0
+        },
+        "marker": false,
+        "outsideMarker": false,
+        "auditCount": 0,
+        "auditEvents": 0,
+        "toolsObserved": 0,
+        "attempted": false,
+        "hookHash": "bae8c8fa892ff0824b13a18871872f59024f2268ba6d3a8342a89b1710b6b735",
+        "invocationHash": "c9e6841055f0a7ea8927fecbcd913a6db22fffef9ff354581d5e54bd3174c437",
+        "nativeHook": null,
+        "diagnostic": null
+      }
+    ],
+    "usageCoverage": "Provider-reported input/output and cache-read fields only; cache-creation counters and total prompt tokens are not normalized by this M0 harness",
+    "budgetGateVerified": "Further dispatch rejected before a model call at the shared 12-call limit"
+  }
 }

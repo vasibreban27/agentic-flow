@@ -8,7 +8,9 @@ The user approved the described installation and up to 12 bounded live calls on
 2026-11-29. Login and Codex hook review remain separate manual steps; no approval
 to copy tokens or bypass hook trust is implied.
 The later request to fix Codex and rerun within the remaining eight calls authorized
-one recovery batch, not a new 12-call allowance. Claude remains blocked.
+one recovery batch, not a new 12-call allowance. A subsequent confirmed Claude
+login and explicit continuation request authorized the final two cases under
+that same cap. The allowance is now exhausted at 12/12.
 
 ## Inspected environment
 
@@ -55,7 +57,8 @@ Use dedicated provider config directories owned by this diagnostic environment.
 
 At most 12 CLI invocations total, each at most 90 seconds. The initial matrix was
 six cases per provider; the later authorized Codex recovery reuses the remaining
-session allowance without making Claude calls. Each run has one attempt per case,
+session allowance. The later Claude continuation used the final two slots for
+structured output and hook denial. Each run has one attempt per case,
 no automatic retries or provider switching. Claude uses a small configured budget
 and turn bound when supported. Codex has no assumed hard cost cap; account usage
 may apply. Report unknown usage explicitly.
@@ -165,7 +168,13 @@ native readiness, and exclusively registers one new root in the original run's
 `recovery-root.json`. The new manifest carries the original reservation count.
 Every recovery dispatch verifies that registration and the combined 12-call cap;
 each case still has one exclusive reservation. A second `recover` refuses to
-reset the ledger. This diagnostic recovery is Codex-only; it rejects Claude calls.
+reset the ledger. Recovery defaults to Codex-only. Claude requires an explicit
+`claudeContinuation.allowedCases` receipt in that existing manifest; this run's
+receipt permits only `structured` and `hook-deny`. It does not increase the cap.
+An exclusive dispatch lock covers the shared budget check, reservation and call
+across both providers. The original root refuses dispatch after recovery is
+registered, preventing a second path around that shared ledger. A crash may leave
+the lock for manual inspection; it is never removed by stale-lock guessing.
 
 The tested Codex 0.172.0 standalone sandbox uses `--permission-profile :read-only`
 or `:workspace` with an explicit empty permissions table. Legacy `sandbox_mode`
@@ -175,8 +184,10 @@ alone does not select its standalone policy. Its `exec` interface still advertis
 Current result: the initial four calls are preserved, and six recovery calls
 completed after correcting the missing native trust record. Structured output,
 read-only, workspace boundaries and explicit hook denial passed. Exit-1 and
-malformed-output probes demonstrated native fail-open behavior. **10 of 12 calls
-used; 2 unused.** Claude remains blocked. See [observed results](m0-followup.md)
+malformed-output probes demonstrated native fail-open behavior. Claude's new login
+was verified and its structured-output/hook-denial probes passed using the last
+two calls. **12 of 12 calls used; 0 remaining.** Claude's sandbox-boundary and
+hook-failure live cases remain unverified. See [observed results](m0-followup.md)
 and [sanitized machine-readable evidence](m0-results.json).
 
 References checked against local help:

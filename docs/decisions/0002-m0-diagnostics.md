@@ -49,3 +49,14 @@ against the original session's reservations. Six reruns plus the original four
 remain within the original 12-call cap. Native hook errors/malformed responses
 were observed to fail open; this limitation must inform later adapter/safety work,
 without implementing it prematurely. Claude stays blocked in this recovery.
+
+## Claude continuation under the same cap
+
+The user later confirmed a different Claude login and authorized use of the two
+remaining calls. Record a scoped continuation receipt in the existing recovery
+manifest for `structured` and `hook-deny` only. Keep all prior evidence and the
+same 12-call session cap. Serialize check/reservation/dispatch with an exclusive
+run lock across providers, and close the original dispatch path after recovery
+registration. A successful login is distinct from validated model output or
+sandbox behavior. Both selected Claude cases passed; untested sandbox boundaries
+and hook failure modes remain M0 gates after the allowance is exhausted.

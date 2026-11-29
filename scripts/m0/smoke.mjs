@@ -1,12 +1,12 @@
 // Diagnostic M0 spike, deliberately separate from Flow's future adapters.
 import { createHash } from 'node:crypto';
-import { access, copyFile, mkdir, mkdtemp, open, readFile, readdir, writeFile } from 'node:fs/promises';
+import { access, copyFile, mkdir, mkdtemp, open, readFile, readdir, unlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { classifyProbe, extractEvidence, smokeSchema } from './evidence.mjs';
-import { recoveryAllowance, validateHookPreflight } from './preflight.mjs';
+import { recoveryAllowance, recoveryCaseAllowed, validateHookPreflight } from './preflight.mjs';
 
 // Loading pure probe definitions must not require a build or launch a process.
 const runProcess = async request => (await import('../../dist/infrastructure/process/runner.js')).runProcess(request);
@@ -166,6 +166,15 @@ export async function live(root, provider, kind, approved) {
   if (process.platform !== 'linux' || !['claude', 'codex'].includes(provider) || !cases.includes(kind)) throw new Error('Unsupported platform/provider/case');
   const resolved = path.resolve(root);
   if (path.dirname(resolved) !== path.join(base, 'runs')) throw new Error('Use an M0-prepared disposable run');
+  if (await exists(path.join(resolved, 'recovery-root.json'))) throw new Error('Use the registered recovery root; the original run is closed');
+  // Serialize the shared budget check, reservation and dispatch across providers.
+  const lockPath = path.join(resolved, 'dispatch.lock');
+  const lock = await open(lockPath, 'wx', 0o600);
+  try { return await dispatch(resolved, provider, kind); }
+  finally { await lock.close(); await unlink(lockPath); }
+}
+
+async function dispatch(resolved, provider, kind) {
   const manifest = await json(path.join(resolved, 'manifest.json'));
   if (manifest.root !== resolved || hash(await readFile(manifest.hook)) !== manifest.hookHash) throw new Error('Fixture changed; review required');
   for (const priorCase of cases) {
@@ -182,7 +191,7 @@ export async function live(root, provider, kind, approved) {
   let nativeHook = null;
   if (provider === 'codex') nativeHook = await hookPreflight(fixture.workspace, manifest.nativeHookHash);
   if (manifest.recovery) {
-    if (provider !== 'codex') throw new Error('This recovery keeps Claude blocked');
+    if (!recoveryCaseAllowed(manifest.recovery, provider, kind)) throw new Error('Provider/case is not authorized for this recovery');
     const claim = await json(path.join(manifest.recovery.original, 'recovery-root.json'));
     const priorCalls = (await readdir(manifest.recovery.original)).filter(name => name.endsWith('.reserved')).length;
     if (claim.root !== resolved || priorCalls !== claim.priorCalls || priorCalls !== manifest.recovery.priorCalls

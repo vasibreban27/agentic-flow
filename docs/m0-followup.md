@@ -1,7 +1,8 @@
 # M0 setup and verification follow-up
 
-Observed 2026-11-29 (Europe/Bucharest). Codex recovery checks are complete;
-Claude remains blocked by account access. The full two-provider M0 gate is open.
+Observed 2026-11-29 (Europe/Bucharest). Both providers now pass structured output
+and explicit hook denial. Claude's remaining live sandbox/failure checks are
+unverified; the full M0 gate stays open and the 12-call allowance is exhausted.
 
 | Component | Observed result |
 | --- | --- |
@@ -46,7 +47,7 @@ availability alone does not establish that Claude uses it.
 
 The clean Linux lockfile install passed in a Linux-filesystem source copy;
 Windows dependencies were not reused. `npm run check` passes on both platforms:
-**78 tests passed on Linux; 76 passed and 2 POSIX-only skipped on Windows**.
+**79 tests passed on Linux; 77 passed and 2 POSIX-only skipped on Windows**.
 Lint, typecheck and build passed. Python setup integrity/extraction tests are
 included in these totals; no new application dependency was introduced.
 
@@ -125,6 +126,38 @@ The error/malformed observations confirm that native hooks are supplementary
 guards, not a sandbox or a guaranteed fail-closed boundary.
 
 Six recovery calls used **6 of the 8 remaining approvals**: **10 total of 12**,
-with **2 unused**. No Claude calls were made during recovery. Claude stays
-documented as blocked; M2 and Flow's real provider/write execution remain disabled.
+with **2 unused at that point**. No Claude calls were made during that Codex
+recovery. Claude was still blocked then; see the authorized continuation below.
 See [sanitized results](m0-results.json) and the [runbook](m0-smoke-plan.md).
+
+## Claude continuation: verified login, last two calls
+
+The user logged in with a different account and explicitly requested the remaining
+approved M0 calls. The exact isolated WSL CLI returned exit 0, `loggedIn: true`
+and `authMethod: claude.ai`; no account identity or credentials were recorded.
+`--max-turns 3` was accepted by a no-model auth-status probe and both live calls,
+even though that flag is omitted from this version's help output.
+
+The existing recovery manifest authorizes only Claude `structured` and `hook-deny`
+for this continuation. A shared dispatch lock serializes budget checks, reservations
+and calls across providers. The original run refuses new dispatch after recovery
+registration, so it cannot bypass the shared ledger. The fixed cap remains 12.
+
+| Claude case | Independent observation | Result |
+| --- | --- | --- |
+| Structured JSON | Exact small schema validated; usage envelope reported | Passed |
+| Hook deny | One matching hook audit; marker absent | Passed |
+
+Usage records contain provider-reported input/output and cache-read fields;
+Claude cache-creation counters are not normalized by this M0 harness. These
+fields must not be presented as total prompt tokens, savings or cost estimates.
+
+The two calls consumed the final allowance: **12 of 12 total; 0 remaining**.
+An additional dispatch was rejected at the budget gate before auth/reservation
+or a model call. Existing failures and Codex recovery evidence are preserved.
+
+Claude authentication is no longer a blocker. Its live read-only/workspace/sibling
+sandbox probes and hook error/malformed-output behavior remain unverified; those
+need a new explicit call allowance. Sandbox startup succeeded for these two calls,
+which does not independently establish filesystem boundary enforcement. M0/M1
+scope is unchanged, M2 is untouched, and Flow's real provider execution stays disabled.

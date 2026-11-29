@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { expect, it } from 'vitest';
-import { recoveryAllowance, validateHookPreflight } from '../scripts/m0/preflight.mjs';
+import { recoveryAllowance, recoveryCaseAllowed, validateHookPreflight } from '../scripts/m0/preflight.mjs';
 
 const expected = { cwd: '/fixture/workspace', matcher: 'Bash|Write|Edit|apply_patch',
   sourcePath: '/fixture/config/hooks.json', command: '/fixture/node /fixture/hook.mjs' };
@@ -38,4 +38,14 @@ it('counts the original four calls against the same twelve-call authorization', 
   for (const pair of [[4, 8], [12, 0], [-1, 0], [4, -1], [4, 0.5], [NaN, 0]]) {
     expect(() => recoveryAllowance(...pair)).toThrow('12-call');
   }
+});
+it('keeps Claude blocked unless the continuation authorizes the selected cases', () => {
+  expect(recoveryCaseAllowed({}, 'claude', 'structured')).toBe(false);
+  expect(recoveryCaseAllowed({}, 'codex', 'structured')).toBe(true);
+  const continuation = { claudeContinuation: { allowedCases: ['structured', 'hook-deny'] } };
+  expect(recoveryCaseAllowed(continuation, 'claude', 'structured')).toBe(true);
+  expect(recoveryCaseAllowed(continuation, 'claude', 'hook-deny')).toBe(true);
+  expect(recoveryCaseAllowed(continuation, 'claude', 'workspace-write')).toBe(false);
+  expect(recoveryCaseAllowed(continuation, 'another', 'structured')).toBe(false);
+  expect(() => recoveryAllowance(4, 8)).toThrow('12-call');
 });
