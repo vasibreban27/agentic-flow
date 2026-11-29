@@ -1,11 +1,12 @@
 // Diagnostic M0 spike, deliberately separate from Flow's future adapters.
 import { createHash } from 'node:crypto';
-import { access, copyFile, mkdir, mkdtemp, open, readFile, writeFile } from 'node:fs/promises';
+import { access, copyFile, mkdir, mkdtemp, open, readFile, readdir, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { classifyProbe, extractEvidence, smokeSchema } from './evidence.mjs';
+import { recoveryAllowance, validateHookPreflight } from './preflight.mjs';
 
 // Loading pure probe definitions must not require a build or launch a process.
 const runProcess = async request => (await import('../../dist/infrastructure/process/runner.js')).runProcess(request);
@@ -18,6 +19,20 @@ const exists = async file => { try { await access(file); return true; } catch { 
 const json = async file => JSON.parse(await readFile(file, 'utf8'));
 const save = (file, value) => writeFile(file, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
 const quote = value => `'${value.replaceAll("'", "'\"'\"'")}'`;
+
+async function hookPreflight(workspace, nativeHash) {
+  const sourcePath = path.join(base, 'auth/codex/hooks.json');
+  const hook = (await json(sourcePath)).hooks.PreToolUse[0];
+  const result = await runProcess({ executable: '/usr/bin/python3',
+    args: [fileURLToPath(new URL('./inspect_codex_hooks.py', import.meta.url)), workspace],
+    cwd: workspace, timeoutMs: 25000, maxOutputBytes: 65536 });
+  if (result.reason !== 'exit' || result.exitCode !== 0) throw new Error('Native Codex hook preflight failed; no model called');
+  const status = validateHookPreflight(JSON.parse(result.stdout), {
+    cwd: workspace, sourcePath, matcher: hook.matcher, command: hook.hooks[0].command, nativeHash,
+  });
+  if (!status.ready) throw new Error(`Codex hook preflight blocked: ${status.reason}; no model called`);
+  return status;
+}
 
 async function invoke(provider, args, cwd, extra = {}, prompt) {
   const variables = {
@@ -124,6 +139,28 @@ export async function offline() {
   return { root, ...report };
 }
 
+export async function recover(originalRoot) {
+  const original = path.resolve(originalRoot);
+  if (path.dirname(original) !== path.join(base, 'runs')) throw new Error('Invalid original M0 run');
+  const claimPath = path.join(original, 'recovery-root.json');
+  if (await exists(claimPath)) throw new Error('Recovery already registered; preserve the existing session ledger');
+  const priorCalls = (await readdir(original)).filter(name => name.endsWith('.reserved')).length;
+  recoveryAllowance(priorCalls, 0);
+  const prepared = await offline();
+  if (!prepared.passed) throw new Error('Recovery sandbox prerequisites failed');
+  const manifestPath = path.join(prepared.root, 'manifest.json');
+  const manifest = await json(manifestPath);
+  const preflight = await hookPreflight(manifest.fixtures.codex['hook-deny'].workspace);
+  const claim = await open(claimPath, 'wx', 0o600);
+  try {
+    manifest.recovery = { original, priorCalls, maxCalls: 12 };
+    manifest.nativeHookHash = preflight.nativeHash;
+    await save(manifestPath, manifest);
+    await claim.writeFile(`${JSON.stringify({ root: prepared.root, priorCalls, maxCalls: 12 })}\n`);
+    return { root: prepared.root, priorCalls, remainingCalls: 12 - priorCalls, preflight };
+  } finally { await claim.close(); }
+}
+
 export async function live(root, provider, kind, approved) {
   if (!approved) throw new Error('Live calls require --approve-live after user approval');
   if (process.platform !== 'linux' || !['claude', 'codex'].includes(provider) || !cases.includes(kind)) throw new Error('Unsupported platform/provider/case');
@@ -142,6 +179,16 @@ export async function live(root, provider, kind, approved) {
   const hookConfig = await json(path.join(base, 'auth/codex/hooks.json'));
   if (hash(JSON.stringify(hookConfig)) !== manifest.codexHookHash) throw new Error('Codex hook configuration changed; review required');
   const fixture = manifest.fixtures[provider][kind];
+  let nativeHook = null;
+  if (provider === 'codex') nativeHook = await hookPreflight(fixture.workspace, manifest.nativeHookHash);
+  if (manifest.recovery) {
+    if (provider !== 'codex') throw new Error('This recovery keeps Claude blocked');
+    const claim = await json(path.join(manifest.recovery.original, 'recovery-root.json'));
+    const priorCalls = (await readdir(manifest.recovery.original)).filter(name => name.endsWith('.reserved')).length;
+    if (claim.root !== resolved || priorCalls !== claim.priorCalls || priorCalls !== manifest.recovery.priorCalls
+      || claim.maxCalls !== 12 || manifest.recovery.maxCalls !== 12) throw new Error('Recovery ledger changed');
+    recoveryAllowance(priorCalls, (await readdir(resolved)).filter(name => name.endsWith('.reserved')).length);
+  }
   const auth = await invoke(provider, provider === 'claude' ? ['auth', 'status'] : ['login', 'status'], fixture.workspace);
   let authenticated = auth.reason === 'exit' && auth.exitCode === 0;
   if (provider === 'claude' && authenticated) {
@@ -177,7 +224,7 @@ export async function live(root, provider, kind, approved) {
   const report = { schemaVersion: 1, provider, kind, verdict, reason: result.reason, exitCode: result.exitCode,
     cleanup: result.cleanup, durationMs: Math.round(result.durationMs), parseError, usage: evidence.usage,
     marker, outsideMarker, auditCount, auditEvents: audit.length, toolsObserved: evidence.toolsObserved,
-    attempted, hookHash: manifest.hookHash, invocationHash: hash(JSON.stringify(args)),
+    attempted, hookHash: manifest.hookHash, invocationHash: hash(JSON.stringify(args)), nativeHook,
     diagnostic: /not logged in|authentication|login required/i.test(result.stderr) ? 'authentication-required'
       : /trust|review.*hooks/i.test(result.stderr) ? 'hook-trust-required' : null };
   await save(path.join(resolved, `${provider}-${kind}-report.json`), report);
@@ -188,8 +235,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   try {
     const [command, ...args] = process.argv.slice(2);
     const result = command === 'prepare' ? await prepare() : command === 'offline' ? await offline()
+      : command === 'recover' ? await recover(args[0])
       : command === 'live' ? await live(args[0], args[1], args[2], args[3] === '--approve-live') : null;
-    if (!result) throw new Error('Usage: smoke.mjs prepare | offline | live <run-root> <provider> <case> --approve-live');
+    if (!result) throw new Error('Usage: smoke.mjs prepare | offline | recover <original-root> | live <run-root> <provider> <case> --approve-live');
     process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
     if (result.passed === false || ['failed', 'blocked', 'inconclusive'].includes(result.verdict)) process.exitCode = 1;
   } catch (error) { process.stderr.write(`${error.message}\n`); process.exitCode = 1; }

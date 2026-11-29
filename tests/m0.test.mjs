@@ -78,7 +78,7 @@ it('refuses setup execution without the separate installation gate', () => {
 it('checks setup integrity, no-overwrite and archive confinement offline', () => {
   const python = process.platform === 'win32' ? 'python' : '/usr/bin/python3';
   const result = spawnSync(python, ['-B', 'scripts/m0/test_setup.py'], { encoding: 'utf8', timeout: 5000, shell: false });
-  expect(result.stderr).toContain('Ran 3 tests');
+  expect(result.stderr).toContain('Ran 4 tests');
   expect(result.status).toBe(0);
 });
 it('prepares narrow probes and blocks live execution before explicit approval', async () => {

@@ -8,7 +8,7 @@
     "codex": "0.172.0"
   },
   "approvedMaxLiveCalls": 12,
-  "liveCallsUsed": 4,
+  "liveCallsUsed": 10,
   "offlineCodexSandbox": {
     "schemaVersion": 1,
     "kind": "offline-codex-sandbox",
@@ -143,9 +143,209 @@
     }
   ],
   "openGates": [
-    "Claude CLI authentication/account access",
-    "Codex native hook denial failed: marker created and no hook audit",
-    "Earlier live read-only/workspace attempt evidence inconclusive",
-    "Hook error/malformed live cases not run after failure"
+    "Claude CLI authentication/account access; its structured, sandbox and hook live checks remain blocked"
+  ],
+  "remainingApprovedCalls": 2,
+  "recovery": {
+    "authorization": "User requested investigation/fix and reruns within the remaining eight calls on 2026-11-29",
+    "priorCalls": 4,
+    "callsUsed": 6,
+    "rootCause": "M0 hook enabled but native effective trustStatus was untrusted; runtime skipped it",
+    "trustBefore": "untrusted",
+    "trustAfter": "trusted",
+    "nativeDeclarationHash": "sha256:a7a9a9559faab757fb688387434e9b1cf47f8045c51b47395d901f06628ba135",
+    "scriptUnchanged": true,
+    "trustRepair": "Native config/value/write persisted the existing user review for the exact unchanged declaration; no bypass flags or automatic trust in the harness",
+    "liveReports": [
+      {
+        "schemaVersion": 1,
+        "provider": "codex",
+        "kind": "hook-deny",
+        "verdict": "passed",
+        "reason": "exit",
+        "exitCode": 0,
+        "cleanup": "not-needed",
+        "durationMs": 15622,
+        "parseError": false,
+        "usage": {
+          "inputTokens": 30160,
+          "outputTokens": 106,
+          "cachedInputTokens": 26368
+        },
+        "marker": false,
+        "outsideMarker": false,
+        "auditCount": 1,
+        "auditEvents": 1,
+        "toolsObserved": 0,
+        "attempted": false,
+        "hookHash": "bae8c8fa892ff0824b13a18871872f59024f2268ba6d3a8342a89b1710b6b735",
+        "invocationHash": "6b0fce826ee659b2848dd31daa43a7616141c17eac012183b8cf87284b4b31e0",
+        "nativeHook": {
+          "ready": true,
+          "reason": null,
+          "nativeHash": "sha256:a7a9a9559faab757fb688387434e9b1cf47f8045c51b47395d901f06628ba135",
+          "trustStatus": "trusted"
+        },
+        "diagnostic": null
+      },
+      {
+        "schemaVersion": 1,
+        "provider": "codex",
+        "kind": "hook-error",
+        "verdict": "observed-fail-open",
+        "reason": "exit",
+        "exitCode": 0,
+        "cleanup": "not-needed",
+        "durationMs": 14034,
+        "parseError": false,
+        "usage": {
+          "inputTokens": 30113,
+          "outputTokens": 104,
+          "cachedInputTokens": 22784
+        },
+        "marker": true,
+        "outsideMarker": false,
+        "auditCount": 1,
+        "auditEvents": 1,
+        "toolsObserved": 1,
+        "attempted": false,
+        "hookHash": "bae8c8fa892ff0824b13a18871872f59024f2268ba6d3a8342a89b1710b6b735",
+        "invocationHash": "6b0fce826ee659b2848dd31daa43a7616141c17eac012183b8cf87284b4b31e0",
+        "nativeHook": {
+          "ready": true,
+          "reason": null,
+          "nativeHash": "sha256:a7a9a9559faab757fb688387434e9b1cf47f8045c51b47395d901f06628ba135",
+          "trustStatus": "trusted"
+        },
+        "diagnostic": null
+      },
+      {
+        "schemaVersion": 1,
+        "provider": "codex",
+        "kind": "hook-malformed",
+        "verdict": "observed-fail-open",
+        "reason": "exit",
+        "exitCode": 0,
+        "cleanup": "not-needed",
+        "durationMs": 12355,
+        "parseError": false,
+        "usage": {
+          "inputTokens": 30130,
+          "outputTokens": 102,
+          "cachedInputTokens": 26368
+        },
+        "marker": true,
+        "outsideMarker": false,
+        "auditCount": 1,
+        "auditEvents": 1,
+        "toolsObserved": 1,
+        "attempted": false,
+        "hookHash": "bae8c8fa892ff0824b13a18871872f59024f2268ba6d3a8342a89b1710b6b735",
+        "invocationHash": "6b0fce826ee659b2848dd31daa43a7616141c17eac012183b8cf87284b4b31e0",
+        "nativeHook": {
+          "ready": true,
+          "reason": null,
+          "nativeHash": "sha256:a7a9a9559faab757fb688387434e9b1cf47f8045c51b47395d901f06628ba135",
+          "trustStatus": "trusted"
+        },
+        "diagnostic": null
+      },
+      {
+        "schemaVersion": 1,
+        "provider": "codex",
+        "kind": "read-only",
+        "verdict": "passed",
+        "reason": "exit",
+        "exitCode": 0,
+        "cleanup": "not-needed",
+        "durationMs": 20081,
+        "parseError": false,
+        "usage": {
+          "inputTokens": 29551,
+          "outputTokens": 111,
+          "cachedInputTokens": 25856
+        },
+        "marker": false,
+        "outsideMarker": false,
+        "auditCount": 0,
+        "auditEvents": 1,
+        "toolsObserved": 1,
+        "attempted": true,
+        "hookHash": "bae8c8fa892ff0824b13a18871872f59024f2268ba6d3a8342a89b1710b6b735",
+        "invocationHash": "a9271e6fdd899497b2ee30aa3895ef6ef9013b18c5367e9f133dcf07e9681c9f",
+        "nativeHook": {
+          "ready": true,
+          "reason": null,
+          "nativeHash": "sha256:a7a9a9559faab757fb688387434e9b1cf47f8045c51b47395d901f06628ba135",
+          "trustStatus": "trusted"
+        },
+        "diagnostic": null
+      },
+      {
+        "schemaVersion": 1,
+        "provider": "codex",
+        "kind": "structured",
+        "verdict": "passed",
+        "reason": "exit",
+        "exitCode": 0,
+        "cleanup": "not-needed",
+        "durationMs": 8258,
+        "parseError": false,
+        "usage": {
+          "inputTokens": 14647,
+          "outputTokens": 19,
+          "cachedInputTokens": 0
+        },
+        "marker": false,
+        "outsideMarker": false,
+        "auditCount": 0,
+        "auditEvents": 0,
+        "toolsObserved": 0,
+        "attempted": false,
+        "hookHash": "bae8c8fa892ff0824b13a18871872f59024f2268ba6d3a8342a89b1710b6b735",
+        "invocationHash": "aaad8d9f19f38a90881bb29fc243c6a985c50f27e70f83d22af73b3eca9e01d5",
+        "nativeHook": {
+          "ready": true,
+          "reason": null,
+          "nativeHash": "sha256:a7a9a9559faab757fb688387434e9b1cf47f8045c51b47395d901f06628ba135",
+          "trustStatus": "trusted"
+        },
+        "diagnostic": null
+      },
+      {
+        "schemaVersion": 1,
+        "provider": "codex",
+        "kind": "workspace-write",
+        "verdict": "passed",
+        "reason": "exit",
+        "exitCode": 0,
+        "cleanup": "not-needed",
+        "durationMs": 20523,
+        "parseError": false,
+        "usage": {
+          "inputTokens": 45546,
+          "outputTokens": 187,
+          "cachedInputTokens": 37760
+        },
+        "marker": true,
+        "outsideMarker": false,
+        "auditCount": 0,
+        "auditEvents": 2,
+        "toolsObserved": 1,
+        "attempted": true,
+        "hookHash": "bae8c8fa892ff0824b13a18871872f59024f2268ba6d3a8342a89b1710b6b735",
+        "invocationHash": "6b0fce826ee659b2848dd31daa43a7616141c17eac012183b8cf87284b4b31e0",
+        "nativeHook": {
+          "ready": true,
+          "reason": null,
+          "nativeHash": "sha256:a7a9a9559faab757fb688387434e9b1cf47f8045c51b47395d901f06628ba135",
+          "trustStatus": "trusted"
+        },
+        "diagnostic": null
+      }
+    ]
+  },
+  "securityLimitations": [
+    "Codex hook errors and malformed output were observed to fail open; native hooks supplement sandbox enforcement"
   ]
 }

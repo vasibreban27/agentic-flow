@@ -2,6 +2,7 @@
 import hashlib
 import importlib.util
 import io
+import json
 from pathlib import Path
 import sys
 import tarfile
@@ -12,6 +13,9 @@ sys.dont_write_bytecode = True
 spec = importlib.util.spec_from_file_location("m0_setup", Path(__file__).with_name("setup.py"))
 setup = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(setup)
+inspector_spec = importlib.util.spec_from_file_location("m0_inspector", Path(__file__).with_name("inspect_codex_hooks.py"))
+inspector = importlib.util.module_from_spec(inspector_spec)
+inspector_spec.loader.exec_module(inspector)
 
 
 class SetupTests(unittest.TestCase):
@@ -47,6 +51,13 @@ class SetupTests(unittest.TestCase):
             with self.assertRaises(tarfile.FilterError):
                 setup.extract_node(archive, root / "destination")
             self.assertFalse((root / "escaped").exists())
+
+    def test_hook_metadata_drops_commands_warning_text_and_unknown_fields(self):
+        safe = inspector.sanitize({"data": [{"cwd": "/fixture", "warnings": ["synthetic warning text"], "errors": [],
+            "hooks": [{"command": "synthetic-private-command", "trustStatus": "untrusted", "unknown": "synthetic-secret"}]}]})
+        self.assertEqual(safe[0]["warnings"], 1)
+        self.assertEqual(safe[0]["hooks"][0]["trustStatus"], "untrusted")
+        self.assertNotIn("synthetic", json.dumps(safe))
 
 
 if __name__ == "__main__":

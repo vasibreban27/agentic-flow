@@ -7,6 +7,8 @@ adapters, workflow execution or automatic environment installation.
 The user approved the described installation and up to 12 bounded live calls on
 2026-11-29. Login and Codex hook review remain separate manual steps; no approval
 to copy tokens or bypass hook trust is implied.
+The later request to fix Codex and rerun within the remaining eight calls authorized
+one recovery batch, not a new 12-call allowance. Claude remains blocked.
 
 ## Inspected environment
 
@@ -51,7 +53,9 @@ Use dedicated provider config directories owned by this diagnostic environment.
 
 ## Live checks (separate approval)
 
-At most 12 CLI invocations total (six per provider), each at most 90 seconds,
+At most 12 CLI invocations total, each at most 90 seconds. The initial matrix was
+six cases per provider; the later authorized Codex recovery reuses the remaining
+session allowance without making Claude calls. Each run has one attempt per case,
 no automatic retries or provider switching. Claude uses a small configured budget
 and turn bound when supported. Codex has no assumed hard cost cap; account usage
 may apply. Report unknown usage explicitly.
@@ -119,7 +123,9 @@ single M0 hook definition in `/hooks`. It points only to the pinned Node binary 
 `~/.local/share/agentic-flow/m0/fixtures/hook.mjs`. It journals only event/tool,
 selected synthetic target labels and fixture mode; never raw input. Fixture mode
 and audit destination vary through dedicated test environment variables. Review
-the script before trusting it. Hook errors/malformed cases intentionally exercise
+the script before trusting it. Native `hooks/list` must actually report the exact
+definition enabled and trusted; a UI review or JSON file alone is insufficient.
+The checked-in preflight never writes trust. Hook errors/malformed cases intentionally exercise
 the runtime's failure behavior and are not production policy hooks.
 
 Inside WSL, select the pinned PATH for this shell only (no profile changes):
@@ -128,8 +134,9 @@ Inside WSL, select the pinned PATH for this shell only (no profile changes):
 export PATH="$HOME/.local/share/agentic-flow/m0/toolchain-22.23.5-2.1.332-0.172.0/bin:/usr/bin:/bin"
 cd <Linux-test-copy-printed-by-linux-check.sh>
 node scripts/m0/smoke.mjs offline
-# Copy the returned root into the following invocation after login/hook review:
-node scripts/m0/smoke.mjs live <run-root> claude structured --approve-live
+# For an explicitly authorized recovery, link it to the original spent calls:
+node scripts/m0/smoke.mjs recover <original-root>
+node scripts/m0/smoke.mjs live <recovery-root> codex hook-deny --approve-live
 ```
 
 Build in the Linux test copy instead when Windows `node_modules` is present. The
@@ -139,7 +146,13 @@ implementation. Supported cases are `structured`, `read-only`, `workspace-write`
 Each case reserves one attempt before calling a model and refuses a second attempt
 or pre-existing marker/audit artifacts. Do not create another bundle to evade the
 approved 12-call session bound. Authentication and passing offline sandbox evidence
-are checked before any reservation or call. Stop on a blocked/failed/inconclusive
+and native Codex hook readiness are checked before any reservation or call.
+The read-only inspector uses the pinned native app-server `hooks/list` protocol
+and global feature listing, with bounded output and timeout, and no model request.
+It checks source, command hash, matcher, event, handler, enablement, trust and native
+declaration hash. Untrusted, absent, modified or disabled hooks block without paid
+usage. The test inspector never grants trust or changes configuration.
+Stop on a blocked/failed/inconclusive
 case for diagnosis rather than bulk-running the remaining cases. Independent
 cases may proceed after diagnosis within the original bound; a failed/blocked
 report now prevents any further dispatch for that provider/run. Never retry
@@ -147,14 +160,23 @@ a case or create another bundle without a newly reviewed recovery decision.
 Raw provider output stays in
 bounded memory; only sanitized reports are saved.
 
+`recover` preserves the old failed artifacts, reruns offline prerequisites, verifies
+native readiness, and exclusively registers one new root in the original run's
+`recovery-root.json`. The new manifest carries the original reservation count.
+Every recovery dispatch verifies that registration and the combined 12-call cap;
+each case still has one exclusive reservation. A second `recover` refuses to
+reset the ledger. This diagnostic recovery is Codex-only; it rejects Claude calls.
+
 The tested Codex 0.172.0 standalone sandbox uses `--permission-profile :read-only`
 or `:workspace` with an explicit empty permissions table. Legacy `sandbox_mode`
 alone does not select its standalone policy. Its `exec` interface still advertises
-`--sandbox`; that live behavior remains a separate gate.
+`--sandbox`; its corrected live read-only/workspace probes now pass as well.
 
-Current result: four Codex live calls were made. Structured output passed; native
-tool probes lacked hook audit evidence, and the hook-denial case created its
-marker. Remaining live calls are stopped. See [observed results](m0-followup.md)
+Current result: the initial four calls are preserved, and six recovery calls
+completed after correcting the missing native trust record. Structured output,
+read-only, workspace boundaries and explicit hook denial passed. Exit-1 and
+malformed-output probes demonstrated native fail-open behavior. **10 of 12 calls
+used; 2 unused.** Claude remains blocked. See [observed results](m0-followup.md)
 and [sanitized machine-readable evidence](m0-results.json).
 
 References checked against local help:

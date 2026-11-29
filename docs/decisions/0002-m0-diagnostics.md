@@ -20,7 +20,7 @@ move auth files. The M0 hook stays outside users' normal configuration and retai
 Codex's native trust gate. A passing fixture does not prove runtime denial:
 require observed hook invocation and independent marker evidence.
 
-Bound the approved live session to one attempt per provider/case, at most 12 calls,
+Bound each authorized run to one attempt per provider/case and the entire session to at most 12 calls,
 90 seconds per call, bounded capture and sanitized evidence. Preserve failures;
 never retry or substitute providers after auth/policy errors. Check authentication
 and offline evidence before reservation. Manifests are locally controlled diagnostic
@@ -33,3 +33,19 @@ Login and hook review remain manual; paid-call approval does not establish login
 Security/usage support remains unverified until observed. Windows tools and shell
 profiles are preserved. Linux tests also exposed an empty-stdin EPIPE race; fix it
 in the shared runner without masking errors when real input is supplied.
+
+## Recovery decision: verify native readiness before dispatch
+
+An enabled JSON declaration did not mean the runtime admitted the hook: native
+`hooks/list` reported it untrusted. Persist the user's existing review only for
+the exact unchanged declaration through the native config API. Do not ship
+automatic trust writes or a bypass option. The inspector sends only initialization
+and read-only hook-list requests and checks the global feature state.
+
+Gate every Codex live probe on its expected native source/command/matcher/event,
+enabled/trusted state and declaration hash before reserving a model call. Preserve
+failed evidence; an explicitly authorized recovery registers one new fixture root
+against the original session's reservations. Six reruns plus the original four
+remain within the original 12-call cap. Native hook errors/malformed responses
+were observed to fail open; this limitation must inform later adapter/safety work,
+without implementing it prematurely. Claude stays blocked in this recovery.
