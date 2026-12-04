@@ -7,3 +7,5 @@ Ask before dependency installation or live model calls. Preserve user configurat
 Do not push, commit unrelated user work, or implement later milestones without instruction.
 Run `npm run check`; regenerate schemas with `npm run schemas` after contract changes.
 Report unverified provider/platform behavior honestly.
+M0/M1 implementation is complete. `docs/m2-plan.md` prepares the next milestone;
+do not implement M2 until explicitly requested.

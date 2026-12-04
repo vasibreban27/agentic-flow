@@ -1,5 +1,7 @@
 # M1 verification
 
+Initial M1 snapshot below; current milestone closure is recorded in the M0 follow-up section.
+
 Date: 2026-11-29. Host: Windows, Node 22.13.1, npm 10.9.2, Git 2.45.1.
 
 | Check | Result |
@@ -31,7 +33,7 @@ outside these test claims.
 
 ## M0 follow-up
 
-`npm run check` now passes with 79 tests on Linux and 77 tests plus 2 POSIX skips
+`npm run check` now passes with 80 tests on Linux and 78 tests plus 2 POSIX skips
 on Windows. Additional tests cover hook/evidence fixtures, setup integrity and
 archive confinement, and fast-exit empty-stdin behavior. A clean Linux lockfile
 install passed. Codex's standalone sandbox passed read-only, workspace-write and
@@ -45,5 +47,11 @@ session-budget regression tests are included. Ten of twelve approved calls were
 used across those runs. The later authorized Claude continuation verified login
 and passed structured-output and explicit hook-denial probes, consuming the final
 two calls (12/12 total). Budget exhaustion rejects further dispatch without a model.
-Claude's live sandbox-boundary and hook-failure cases remain unverified. Native
-provider execution is still limited to the opt-in M0 harness.
+Those were the initial-budget results. On 2026-12-04, four additionally approved
+Claude probes passed the tested read-only/workspace boundaries and demonstrated
+fail-open error/malformed hooks. Exactly 16 of 16 cumulative approved calls were
+used; the budget gate refused further dispatch before auth/reservation or a model.
+All six planned scenarios have now been observed for both pinned providers, with
+limitations documented. **M0 and M1 gates passed.** M2 is prepared in
+`docs/m2-plan.md` but not implemented. Native provider execution is still limited
+to the opt-in M0 harness; this is not P0 release acceptance or a general security certification.

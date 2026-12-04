@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { expect, it } from 'vitest';
-import { recoveryAllowance, recoveryCaseAllowed, validateHookPreflight } from '../scripts/m0/preflight.mjs';
+import { claudeCompletionLimit, recoveryAllowance, recoveryCaseAllowed, validateHookPreflight } from '../scripts/m0/preflight.mjs';
 
 const expected = { cwd: '/fixture/workspace', matcher: 'Bash|Write|Edit|apply_patch',
   sourcePath: '/fixture/config/hooks.json', command: '/fixture/node /fixture/hook.mjs' };
@@ -48,4 +48,19 @@ it('keeps Claude blocked unless the continuation authorizes the selected cases',
   expect(recoveryCaseAllowed(continuation, 'claude', 'workspace-write')).toBe(false);
   expect(recoveryCaseAllowed(continuation, 'another', 'structured')).toBe(false);
   expect(() => recoveryAllowance(4, 8)).toThrow('12-call');
+});
+it('allows exactly the separately approved four Claude cases without resetting prior usage', () => {
+  const approval = { schemaVersion: 1, provider: 'claude', previousMaxCalls: 12, additionalCalls: 4, maxCalls: 16,
+    allowedCases: ['read-only', 'workspace-write', 'hook-error', 'hook-malformed'] };
+  expect(claudeCompletionLimit(approval)).toBe(16);
+  expect(recoveryAllowance(4, 8, claudeCompletionLimit(approval))).toBe(4);
+  expect(recoveryAllowance(4, 11, 16)).toBe(1);
+  expect(() => recoveryAllowance(4, 12, 16)).toThrow('16-call');
+  expect(() => recoveryAllowance(4, 8)).toThrow('12-call');
+  expect(recoveryCaseAllowed({ claudeCompletion: approval }, 'claude', 'read-only')).toBe(true);
+  expect(recoveryCaseAllowed({ claudeCompletion: approval }, 'claude', 'structured')).toBe(false);
+  for (const change of [{ maxCalls: 20 }, { additionalCalls: 5 }, { previousMaxCalls: 0 }, { provider: 'codex' },
+    { allowedCases: ['read-only', 'read-only', 'read-only', 'read-only'] }]) {
+    expect(() => claudeCompletionLimit({ ...approval, ...change })).toThrow('completion approval');
+  }
 });

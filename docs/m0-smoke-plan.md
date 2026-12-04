@@ -10,7 +10,9 @@ to copy tokens or bypass hook trust is implied.
 The later request to fix Codex and rerun within the remaining eight calls authorized
 one recovery batch, not a new 12-call allowance. A subsequent confirmed Claude
 login and explicit continuation request authorized the final two cases under
-that same cap. The allowance is now exhausted at 12/12.
+that same cap. That allowance was exhausted at 12/12. On 2026-12-04 the user
+explicitly approved the four remaining Claude cases; a separate supplemental
+receipt raises the cumulative limit to 16. M0 is now complete at 16/16 used.
 
 ## Inspected environment
 
@@ -55,7 +57,8 @@ Use dedicated provider config directories owned by this diagnostic environment.
 
 ## Live checks (separate approval)
 
-At most 12 CLI invocations total, each at most 90 seconds. The initial matrix was
+The initial allowance was 12 CLI invocations; the separately approved completion
+adds exactly four, for a cumulative cap of 16. Each call is at most 90 seconds. The initial matrix was
 six cases per provider; the later authorized Codex recovery reuses the remaining
 session allowance. The later Claude continuation used the final two slots for
 structured output and hook denial. Each run has one attempt per case,
@@ -148,7 +151,7 @@ implementation. Supported cases are `structured`, `read-only`, `workspace-write`
 `hook-deny`, `hook-error` and `hook-malformed`, for `claude` and `codex`.
 Each case reserves one attempt before calling a model and refuses a second attempt
 or pre-existing marker/audit artifacts. Do not create another bundle to evade the
-approved 12-call session bound. Authentication and passing offline sandbox evidence
+approved session bound. Authentication and passing offline sandbox evidence
 and native Codex hook readiness are checked before any reservation or call.
 The read-only inspector uses the pinned native app-server `hooks/list` protocol
 and global feature listing, with bounded output and timeout, and no model request.
@@ -166,11 +169,16 @@ bounded memory; only sanitized reports are saved.
 `recover` preserves the old failed artifacts, reruns offline prerequisites, verifies
 native readiness, and exclusively registers one new root in the original run's
 `recovery-root.json`. The new manifest carries the original reservation count.
-Every recovery dispatch verifies that registration and the combined 12-call cap;
+Every recovery dispatch verifies that registration and the recorded session cap;
 each case still has one exclusive reservation. A second `recover` refuses to
 reset the ledger. Recovery defaults to Codex-only. Claude requires an explicit
 `claudeContinuation.allowedCases` receipt in that existing manifest; this run's
 receipt permits only `structured` and `hook-deny`. It does not increase the cap.
+The December completion instead uses `claudeCompletion`: its receipt is saved
+separately in the original run and must exactly match the manifest. It grants
+only `read-only`, `workspace-write`, `hook-error` and `hook-malformed`, with
+`previousMaxCalls: 12`, `additionalCalls: 4`, `maxCalls: 16`. Extra slots cannot
+be spent on Codex or a different case. Earlier reservations are never reset.
 An exclusive dispatch lock covers the shared budget check, reservation and call
 across both providers. The original root refuses dispatch after recovery is
 registered, preventing a second path around that shared ledger. A crash may leave
@@ -186,8 +194,10 @@ completed after correcting the missing native trust record. Structured output,
 read-only, workspace boundaries and explicit hook denial passed. Exit-1 and
 malformed-output probes demonstrated native fail-open behavior. Claude's new login
 was verified and its structured-output/hook-denial probes passed using the last
-two calls. **12 of 12 calls used; 0 remaining.** Claude's sandbox-boundary and
-hook-failure live cases remain unverified. See [observed results](m0-followup.md)
+two calls. The four newly approved Claude probes then verified read-only/workspace
+boundaries and observed fail-open hook error/malformed behavior. **M0 complete:
+16 of 16 cumulative approved calls used; 0 remaining.** No new execution capability
+is enabled in Flow; [M2 is prepared](m2-plan.md) only. See [observed results](m0-followup.md)
 and [sanitized machine-readable evidence](m0-results.json).
 
 References checked against local help:

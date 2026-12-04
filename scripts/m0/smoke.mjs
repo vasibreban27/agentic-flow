@@ -6,7 +6,7 @@ import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { classifyProbe, extractEvidence, smokeSchema } from './evidence.mjs';
-import { recoveryAllowance, recoveryCaseAllowed, validateHookPreflight } from './preflight.mjs';
+import { claudeCompletionLimit, recoveryAllowance, recoveryCaseAllowed, validateHookPreflight } from './preflight.mjs';
 
 // Loading pure probe definitions must not require a build or launch a process.
 const runProcess = async request => (await import('../../dist/infrastructure/process/runner.js')).runProcess(request);
@@ -196,7 +196,17 @@ async function dispatch(resolved, provider, kind) {
     const priorCalls = (await readdir(manifest.recovery.original)).filter(name => name.endsWith('.reserved')).length;
     if (claim.root !== resolved || priorCalls !== claim.priorCalls || priorCalls !== manifest.recovery.priorCalls
       || claim.maxCalls !== 12 || manifest.recovery.maxCalls !== 12) throw new Error('Recovery ledger changed');
-    recoveryAllowance(priorCalls, (await readdir(resolved)).filter(name => name.endsWith('.reserved')).length);
+    const reservedCalls = (await readdir(resolved)).filter(name => name.endsWith('.reserved')).length;
+    let maxCalls = 12;
+    if (manifest.recovery.claudeCompletion) {
+      const approval = await json(path.join(manifest.recovery.original, 'claude-completion-approval.json'));
+      if (hash(JSON.stringify(approval)) !== hash(JSON.stringify(manifest.recovery.claudeCompletion))) throw new Error('Completion approval changed');
+      maxCalls = claudeCompletionLimit(approval);
+      if (priorCalls + reservedCalls >= 12 && (provider !== approval.provider || !approval.allowedCases.includes(kind))) {
+        throw new Error('Supplemental calls are restricted to the remaining Claude cases');
+      }
+    }
+    recoveryAllowance(priorCalls, reservedCalls, maxCalls);
   }
   const auth = await invoke(provider, provider === 'claude' ? ['auth', 'status'] : ['login', 'status'], fixture.workspace);
   let authenticated = auth.reason === 'exit' && auth.exitCode === 0;

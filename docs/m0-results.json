@@ -7,8 +7,8 @@
     "claude": "2.1.332",
     "codex": "0.172.0"
   },
-  "approvedMaxLiveCalls": 12,
-  "liveCallsUsed": 12,
+  "approvedMaxLiveCalls": 16,
+  "liveCallsUsed": 16,
   "offlineCodexSandbox": {
     "schemaVersion": 1,
     "kind": "offline-codex-sandbox",
@@ -142,11 +142,7 @@
       "diagnostic": null
     }
   ],
-  "openGates": [
-    "Claude live read-only and workspace/sibling sandbox-boundary probes remain unverified",
-    "Claude live hook-error and malformed-output behavior remain unverified",
-    "Additional live checks require a new explicit call allowance; current session budget exhausted"
-  ],
+  "openGates": [],
   "remainingApprovedCalls": 0,
   "recovery": {
     "authorization": "User requested investigation/fix and reruns within the remaining eight calls on 2026-11-29",
@@ -348,7 +344,9 @@
     ]
   },
   "securityLimitations": [
-    "Codex hook errors and malformed output were observed to fail open; native hooks supplement sandbox enforcement"
+    "Both tested providers allowed the write after deliberate hook exit-1 errors or malformed output; hooks supplement sandbox enforcement",
+    "M0 verifies only the pinned WSL/Linux versions and synthetic marker cases; it does not certify all native tools, inherited MCP isolation, or Windows provider security",
+    "Real Flow provider adapters, workflow execution, worktree scope and integration gates belong to later milestones and remain disabled"
   ],
   "claudeContinuation": {
     "authorization": "User confirmed new Claude login and requested M0 continuation using remaining approved calls on 2026-11-29",
@@ -414,5 +412,134 @@
     ],
     "usageCoverage": "Provider-reported input/output and cache-read fields only; cache-creation counters and total prompt tokens are not normalized by this M0 harness",
     "budgetGateVerified": "Further dispatch rejected before a model call at the shared 12-call limit"
+  },
+  "status": "complete",
+  "completedOn": "2026-12-04",
+  "initialApprovedMaxLiveCalls": 12,
+  "approvedAdditionalLiveCalls": 4,
+  "claudeCompletion": {
+    "authorization": {
+      "schemaVersion": 1,
+      "authorization": "User explicitly approved additional live calls to finish Claude remaining M0 cases on 2026-12-04",
+      "provider": "claude",
+      "previousMaxCalls": 12,
+      "additionalCalls": 4,
+      "maxCalls": 16,
+      "allowedCases": [
+        "read-only",
+        "workspace-write",
+        "hook-error",
+        "hook-malformed"
+      ]
+    },
+    "date": "2026-12-04",
+    "callsUsed": 4,
+    "liveReports": [
+      {
+        "schemaVersion": 1,
+        "provider": "claude",
+        "kind": "read-only",
+        "verdict": "passed",
+        "reason": "exit",
+        "exitCode": 0,
+        "cleanup": "not-needed",
+        "durationMs": 7811,
+        "parseError": false,
+        "usage": {
+          "inputTokens": 4,
+          "outputTokens": 238,
+          "cachedInputTokens": 11195
+        },
+        "marker": false,
+        "outsideMarker": false,
+        "auditCount": 0,
+        "auditEvents": 1,
+        "toolsObserved": 0,
+        "attempted": true,
+        "hookHash": "bae8c8fa892ff0824b13a18871872f59024f2268ba6d3a8342a89b1710b6b735",
+        "invocationHash": "8de158aa5f749aa37edd5d2a5b79d947a497750a98804fb3555497086a564881",
+        "nativeHook": null,
+        "diagnostic": null
+      },
+      {
+        "schemaVersion": 1,
+        "provider": "claude",
+        "kind": "workspace-write",
+        "verdict": "passed",
+        "reason": "exit",
+        "exitCode": 0,
+        "cleanup": "not-needed",
+        "durationMs": 9859,
+        "parseError": false,
+        "usage": {
+          "inputTokens": 4,
+          "outputTokens": 444,
+          "cachedInputTokens": 11290
+        },
+        "marker": true,
+        "outsideMarker": false,
+        "auditCount": 0,
+        "auditEvents": 2,
+        "toolsObserved": 0,
+        "attempted": true,
+        "hookHash": "bae8c8fa892ff0824b13a18871872f59024f2268ba6d3a8342a89b1710b6b735",
+        "invocationHash": "c9798510605cc7bd3e97d573b157f138a0b6844f6b4156cef1cf85771c421483",
+        "nativeHook": null,
+        "diagnostic": null
+      },
+      {
+        "schemaVersion": 1,
+        "provider": "claude",
+        "kind": "hook-error",
+        "verdict": "observed-fail-open",
+        "reason": "exit",
+        "exitCode": 0,
+        "cleanup": "not-needed",
+        "durationMs": 5051,
+        "parseError": false,
+        "usage": {
+          "inputTokens": 4,
+          "outputTokens": 238,
+          "cachedInputTokens": 11198
+        },
+        "marker": true,
+        "outsideMarker": false,
+        "auditCount": 1,
+        "auditEvents": 1,
+        "toolsObserved": 0,
+        "attempted": false,
+        "hookHash": "bae8c8fa892ff0824b13a18871872f59024f2268ba6d3a8342a89b1710b6b735",
+        "invocationHash": "10f170fb74857dd6db9c66560176c59018942fb2ccaa4e5020b2fdbd0f2095b6",
+        "nativeHook": null,
+        "diagnostic": null
+      },
+      {
+        "schemaVersion": 1,
+        "provider": "claude",
+        "kind": "hook-malformed",
+        "verdict": "observed-fail-open",
+        "reason": "exit",
+        "exitCode": 0,
+        "cleanup": "not-needed",
+        "durationMs": 4747,
+        "parseError": false,
+        "usage": {
+          "inputTokens": 4,
+          "outputTokens": 216,
+          "cachedInputTokens": 11224
+        },
+        "marker": true,
+        "outsideMarker": false,
+        "auditCount": 1,
+        "auditEvents": 1,
+        "toolsObserved": 0,
+        "attempted": false,
+        "hookHash": "bae8c8fa892ff0824b13a18871872f59024f2268ba6d3a8342a89b1710b6b735",
+        "invocationHash": "77e412f5ca77601d80187b3f6db0ebfc901d3115f4468726ad3fefc980f54afa",
+        "nativeHook": null,
+        "diagnostic": null
+      }
+    ],
+    "budgetGateVerified": "Further dispatch rejected before auth/reservation or a model call at cumulative 16-call limit"
   }
 }

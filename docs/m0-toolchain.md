@@ -2,9 +2,10 @@
 
 Historical initial inventory below. The approved Linux setup has since been
 installed and verified; see [current M0 follow-up](m0-followup.md). Live gates
-remain open for unverified Claude sandbox/failure probes after the 12-call budget
-was exhausted. Claude login, structured output and explicit hook denial now pass.
-The current follow-up preserves initial, recovery and continuation evidence.
+are closed for the tested M0 matrix on 2026-12-04 after four additionally approved
+Claude probes. Both providers enforce the tested boundaries and explicit denial;
+both demonstrated fail-open hook errors. The follow-up preserves all prior evidence
+and explains the remaining later-milestone limitations.
 
 Observed 2026-11-29 (Europe/Bucharest) in the Codex desktop Windows session.
 

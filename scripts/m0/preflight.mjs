@@ -20,16 +20,26 @@ export function validateHookPreflight(entries, expected) {
   return { ready: true, reason: null, nativeHash: hook.currentHash, trustStatus: hook.trustStatus, featureEnabled: true };
 }
 
-export function recoveryAllowance(priorCalls, reservedCalls) {
-  if (!Number.isSafeInteger(priorCalls) || priorCalls < 0 || priorCalls >= 12
-    || !Number.isSafeInteger(reservedCalls) || reservedCalls < 0 || priorCalls + reservedCalls >= 12) {
-    throw new Error('Approved 12-call session limit reached or invalid ledger');
+export function recoveryAllowance(priorCalls, reservedCalls, maxCalls = 12) {
+  if (![12, 16].includes(maxCalls) || !Number.isSafeInteger(priorCalls) || priorCalls < 0 || priorCalls >= maxCalls
+    || !Number.isSafeInteger(reservedCalls) || reservedCalls < 0 || priorCalls + reservedCalls >= maxCalls) {
+    throw new Error(`Approved ${maxCalls}-call session limit reached or invalid ledger`);
   }
-  return 12 - priorCalls - reservedCalls;
+  return maxCalls - priorCalls - reservedCalls;
 }
 
 export function recoveryCaseAllowed(recovery, provider, kind) {
   if (provider === 'codex') return true;
-  return provider === 'claude' && Array.isArray(recovery.claudeContinuation?.allowedCases)
-    && recovery.claudeContinuation.allowedCases.includes(kind);
+  return provider === 'claude' && [recovery.claudeContinuation?.allowedCases, recovery.claudeCompletion?.allowedCases]
+    .some(allowed => Array.isArray(allowed) && allowed.includes(kind));
+}
+
+export function claudeCompletionLimit(approval) {
+  const required = ['read-only', 'workspace-write', 'hook-error', 'hook-malformed'];
+  if (approval?.schemaVersion !== 1 || approval.provider !== 'claude' || approval.previousMaxCalls !== 12
+    || approval.additionalCalls !== 4 || approval.maxCalls !== 16 || !Array.isArray(approval.allowedCases)
+    || approval.allowedCases.length !== required.length || !required.every(kind => approval.allowedCases.includes(kind))) {
+    throw new Error('Invalid four-call Claude completion approval');
+  }
+  return approval.maxCalls;
 }

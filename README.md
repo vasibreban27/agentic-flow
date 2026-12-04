@@ -85,3 +85,9 @@ The opt-in spike in `scripts/m0/` is separate from the Flow CLI. It prepares
 version-pinned Linux tools and disposable structured-output, sandbox and hook
 probes. Setup and live model calls each require explicit user approval; they
 never run as part of `flow doctor` or CI. See the [setup and smoke runbook](docs/m0-smoke-plan.md).
+
+M0 and M1 gates are complete as of 2026-12-04 on the documented WSL baseline.
+Both providers passed the tested boundaries and explicit hook denial; deliberate
+hook errors/malformed responses failed open. These spike results do not enable
+real Flow execution. [M2 preparation](docs/m2-plan.md) defines the next adapter
+work; implementation has not started.

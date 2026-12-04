@@ -60,3 +60,13 @@ run lock across providers, and close the original dispatch path after recovery
 registration. A successful login is distinct from validated model output or
 sandbox behavior. Both selected Claude cases passed; untested sandbox boundaries
 and hook failure modes remain M0 gates after the allowance is exhausted.
+
+## Explicit supplemental approval to finish M0
+
+On 2026-12-04, the user approved the four remaining Claude probes. Keep the original
+12-call history intact and add a separate receipt for four named Claude cases,
+raising the cumulative cap to 16 only when that receipt exactly matches the
+manifest. Preserve the dispatch lock, provider/case restriction and failure gates.
+The read-only/workspace probes passed; deliberate hook errors/malformed responses
+failed open. M0 is complete with that limitation documented. M2 preparation is a
+bounded implementation/test handoff; real adapters are not added by this decision.

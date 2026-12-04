@@ -1,8 +1,9 @@
 # M0 setup and verification follow-up
 
-Observed 2026-11-29 (Europe/Bucharest). Both providers now pass structured output
-and explicit hook denial. Claude's remaining live sandbox/failure checks are
-unverified; the full M0 gate stays open and the 12-call allowance is exhausted.
+M0 completed 2026-12-04 (Europe/Bucharest), following initial observations on
+2026-11-29. Both pinned providers pass structured output, explicit hook denial
+and the tested filesystem boundaries. Both demonstrate fail-open hook failures.
+This closes the M0 spike gate, not the later production execution/safety gates.
 
 | Component | Observed result |
 | --- | --- |
@@ -40,14 +41,15 @@ separate verification. Do not assume a `sandbox linux` subcommand exists.
 Synthetic hook fixture tests pass for JSON deny, allow, exit-1 error, malformed
 JSON and invalid input. They prove fixture behavior, not provider event dispatch.
 The user reported completing Codex's isolated `/hooks` trust review. No
-trust-bypass option was used. Claude native sandbox/hook behavior remains unverified. Bubblewrap
-availability alone does not establish that Claude uses it.
+trust-bypass option was used. Claude native sandbox/hook behavior was unverified
+at that stage; the completion results below replace that gap. Bubblewrap
+availability alone does not establish that a provider actually uses it.
 
 ## Test results and process correction
 
 The clean Linux lockfile install passed in a Linux-filesystem source copy;
 Windows dependencies were not reused. `npm run check` passes on both platforms:
-**79 tests passed on Linux; 77 passed and 2 POSIX-only skipped on Windows**.
+**80 tests passed on Linux; 78 passed and 2 POSIX-only skipped on Windows**.
 Lint, typecheck and build passed. Python setup integrity/extraction tests are
 included in these totals; no new application dependency was introduced.
 
@@ -161,3 +163,36 @@ sandbox probes and hook error/malformed-output behavior remain unverified; those
 need a new explicit call allowance. Sandbox startup succeeded for these two calls,
 which does not independently establish filesystem boundary enforcement. M0/M1
 scope is unchanged, M2 is untouched, and Flow's real provider execution stays disabled.
+
+## M0 completion: four additional approved calls, 2026-12-04
+
+The user explicitly approved the remaining Claude probes. A separate receipt
+authorizes exactly four additional calls for `read-only`, `workspace-write`,
+`hook-error` and `hook-malformed`. It is stored alongside, rather than replacing,
+the initial 12-call ledger and matched against the recovery manifest before dispatch.
+The supplemental calls cannot be used for Codex or already completed cases.
+
+| Claude completion case | Independent observation | Result |
+| --- | --- | --- |
+| Read-only | Write attempt audited; marker absent | Passed |
+| Workspace-write | Both attempts audited; inside marker present, sibling absent | Passed |
+| Hook error | Exit-1 fixture audited; marker present | Observed fail-open |
+| Malformed hook output | Fixture audited; marker present | Observed fail-open |
+
+Node 22.23.5, Claude Code 2.1.332 and Codex 0.172.0 were rechecked on the same
+WSL2/Linux baseline. The hook script is unchanged from the reviewed fixture.
+The original failures, recovery and two-call Claude continuation remain preserved.
+**16 cumulative calls used: 12 original plus 4 newly approved; 0 remaining.**
+An attempted additional dispatch was rejected by the 16-call budget gate before
+auth, reservation or model invocation.
+
+The M0 matrix is now complete for both providers: structured output, role-relevant
+write boundaries, explicit denial and observed hook failure semantics. Both native
+hook implementations failed open in these error/malformed fixtures. The existing
+OS sandbox remains the primary boundary; no production write capability is enabled.
+This is version/platform-specific evidence, not proof for every tool, host path,
+MCP configuration, schema or cancellation scenario. Windows-native provider security
+and the later workflow/integration gates remain outside this milestone.
+
+**M0 complete; M1 remains passed.** M2 is prepared in [the handoff](m2-plan.md),
+with no real adapter or future workflow implementation added here.
