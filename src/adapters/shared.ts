@@ -1,0 +1,99 @@
+import path from 'node:path';
+import { lstat } from 'node:fs/promises';
+import type { AgentExecutionResult, AgentRequest, ProviderCapabilities } from '../core/contracts/adapter.js';
+import { unknownUsage } from '../core/contracts/schemas.js';
+import type { ProcessRequest, ProcessResult } from '../infrastructure/process/runner.js';
+
+export type ProcessRunner = (request: ProcessRequest) => Promise<ProcessResult>;
+export const unavailable: ProviderCapabilities = {
+  structuredOutput: false, usageReporting: false, nativeHooks: false,
+  readOnlyMode: false, workspaceSandbox: false, mcpConfiguration: false,
+};
+export interface RuntimeOptions {
+  executable: string;
+  home: string;
+  configDirectory: string;
+  models: Readonly<Record<AgentRequest['tier'], string>>;
+  runner?: ProcessRunner;
+}
+// Metadata only: configuration can itself contain credentials. Do not parse it.
+export async function configurationExists(file: string): Promise<boolean> {
+  try { await lstat(file); return true; }
+  catch (error) { return (error as NodeJS.ErrnoException).code !== 'ENOENT'; }
+}
+export async function projectHasConfiguration(cwd: string, names: readonly string[]): Promise<boolean> {
+  for (let directory = cwd; ; directory = path.dirname(directory)) {
+    for (const name of names) if (await configurationExists(path.join(directory, name))) return true;
+    try {
+      const git = await lstat(path.join(directory, '.git'));
+      // Linked worktrees/submodules need main-checkout configuration handling in
+      // the later worktree milestone. Only a normal Git directory is supported.
+      return !git.isDirectory();
+    } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return true; }
+    if (path.dirname(directory) === directory) return false;
+  }
+}
+export function record(value: unknown): Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? value as Record<string, unknown> : {};
+}
+export function tokens(value: unknown): number | null {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+export function failure(errorCode: NonNullable<AgentExecutionResult['errorCode']>, durationMs = 0,
+  status: AgentExecutionResult['status'] = 'failed'): AgentExecutionResult {
+  return { status, errorCode, output: null, usage: { ...unknownUsage }, durationMs };
+}
+export function nativeError(value: unknown): NonNullable<AgentExecutionResult['errorCode']> {
+  // Only provider error fields/nonzero stderr are classified; never inspect a successful answer.
+  const text = JSON.stringify(value) ?? '';
+  if (/rate.?limit|quota|usage.?limit|too many requests|\b429\b/i.test(text)) return 'RATE_LIMIT';
+  if (/unauthenticated|authentication|auth_required|not logged in|please log ?in|invalid.?api.?key|\b401\b/i.test(text)) return 'AUTH_REQUIRED';
+  if (/permission.?denied|policy.?denied|sandbox|hook.*den/i.test(text)) return 'POLICY_DENIED';
+  return 'PROCESS_FAILED';
+}
+export function processFailure(result: ProcessResult): AgentExecutionResult | null {
+  if (result.cleanup === 'unverified') return failure('PROCESS_FAILED', result.durationMs, 'blocked');
+  if (result.reason === 'cancelled') return { ...failure('PROCESS_FAILED', result.durationMs), status: 'cancelled' };
+  if (result.reason === 'timeout') return failure('TIMEOUT', result.durationMs, 'blocked');
+  if (result.reason === 'spawn-error') return failure('NOT_INSTALLED', result.durationMs, 'blocked');
+  if (result.reason === 'output-limit') return failure('INVALID_OUTPUT', result.durationMs);
+  if (result.reason !== 'exit') return failure('PROCESS_FAILED', result.durationMs);
+  if (Buffer.byteLength(result.stdout) + Buffer.byteLength(result.stderr) > 1048576) return failure('INVALID_OUTPUT', result.durationMs);
+  return null;
+}
+export class ReadinessFailure extends Error {
+  constructor(readonly result: AgentExecutionResult) { super('Native readiness failed'); }
+}
+export function requireReadyProcess(result: ProcessResult): void {
+  const stopped = processFailure(result);
+  if (stopped) throw new ReadinessFailure(stopped);
+  if (result.exitCode !== 0) throw new ReadinessFailure(failure('UNSUPPORTED_CAPABILITY', result.durationMs, 'blocked'));
+}
+export function interrupted(signal: AbortSignal, deadline: AbortSignal, result?: AgentExecutionResult): AgentExecutionResult {
+  if (result?.status === 'blocked' && result.errorCode === 'PROCESS_FAILED') return result;
+  if (deadline.aborted) return failure('TIMEOUT', result?.durationMs ?? 0, 'blocked');
+  if (signal.aborted) return { ...failure('PROCESS_FAILED', result?.durationMs ?? 0), status: 'cancelled' };
+  return result ?? failure('PROCESS_FAILED', 0, 'blocked');
+}
+export function requestSupported(request: AgentRequest, options: RuntimeOptions): boolean {
+  try {
+    const inside = (parent: string, child: string) => {
+      const relative = path.relative(parent, child);
+      return relative === '' || (!relative.startsWith(`..${path.sep}`) && relative !== '..' && !path.isAbsolute(relative));
+    };
+    return path.isAbsolute(request.cwd) && Number.isSafeInteger(request.timeoutMs) && request.timeoutMs > 0
+      && !inside(request.cwd, options.configDirectory) && !inside(options.configDirectory, request.cwd)
+      && request.timeoutMs <= 86400000 && request.allowedMcpServers.length === 0
+      && (request.access === 'read-only' || (request.access === 'workspace-write' && request.role === 'developer'))
+      && typeof options.models[request.tier] === 'string' && options.models[request.tier].length > 0
+      && options.models[request.tier].length <= 256
+      && !options.models[request.tier].startsWith('-') && !options.models[request.tier].includes('\0')
+      && Buffer.byteLength(request.prompt) <= 1048576 && !request.prompt.includes('\0')
+      && record(request.outputSchema).type === 'object' && Buffer.byteLength(JSON.stringify(request.outputSchema)) <= 65536;
+  } catch { return false; }
+}
+export function assertRuntime(options: RuntimeOptions): void {
+  if (![options.executable, options.home, options.configDirectory].every(value => path.isAbsolute(value) && !value.includes('\0'))
+    || /\.(cmd|bat|ps1)$/i.test(options.executable)) throw new Error('Runtime paths must be absolute native paths');
+}

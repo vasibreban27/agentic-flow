@@ -1,0 +1,119 @@
+# M2 provider compatibility
+
+Recorded 2026-12-04. M2 uses no live model calls and adds no dependencies. The M0
+16-call evidence is unchanged; it does not cover the new adapter invocation in full.
+
+| Surface | Claude Code | Codex CLI |
+| --- | --- | --- |
+| Version selected and local help checked | 2.1.332 | 0.172.0 |
+| Runtime | Linux/WSL2, Node 22.23.5 baseline | Linux/WSL2, same baseline |
+| Transport | `-p --output-format json --json-schema` | `exec --json --output-schema` |
+| Prompt | stdin | stdin (`-`) |
+| Result | successful `result` + `structured_output` | last completed agent message + `turn.completed` |
+| Unknown usage | null | null |
+| Readers | restricted Read/Glob/Grep, no shell/write tools | native read-only sandbox |
+| Developers | sandboxed Bash only, 8-turn limit | native workspace-write, bounded invocation |
+| Hooks | no installation/readiness claim (`nativeHooks: false`) | effective native trust plus reviewed hashes required for enabled hooks |
+| MCP | disabled; nonempty requests blocked | disabled; nonempty requests blocked |
+
+## Invocation and gates
+
+These are library modules, not CLI options. Constructors require absolute native
+executable, home and provider configuration-directory paths plus a model mapping
+for all three tiers. The process-runner function is optionally injectable. Paths
+are explicit trusted composition input, never inferred from an agent response.
+Use a dedicated provider-owned account directory; sign in using the provider CLI,
+never copy credentials. Execution requires that directory to exist and checks its
+canonical relationship to the workspace. The adapters never open authentication files.
+
+`probe()` launches no model and returns all-false capabilities on unsupported
+runtime/readiness. It checks installation/isolation at the configured home, not
+authentication entitlement or a future workspace. `execute()` rechecks its actual
+canonical workspace and native prerequisites. A successful probe is not permission
+to run a model; the caller must obtain approval separately.
+
+Linux is the only supported native execution platform. Other versions/platforms,
+nonempty MCP requests, unknown model tiers, writes by non-developers, overlapping
+workspace/account paths, linked Git roots, and oversized input are blocked. Input
+is at most 1 MiB; schema JSON at most 64 KiB; combined native output at most 1 MiB.
+Each prerequisite is bounded by 10 seconds, and execution has a whole-operation
+deadline as well as a model-process timeout. No retries or provider fallback occur.
+
+Claude requires a working Bubblewrap namespace invocation and socat. Runtime
+settings require sandbox availability, forbid unsandboxed fallback, restrict tools,
+disable connectors and supply empty strict MCP configuration. File-reader tools
+do not inherit Bash sandboxing; restricting the tool set and restricted mode are
+separate measures. Local managed MCP files block this initial profile.
+
+Codex requires a successful native sandbox launch and a bounded read-only
+app-server initialize/hooks/list exchange, plus feature metadata. Enabled hooks
+must be trusted by Codex and match the caller's `reviewedHookHashes`; every requested
+hash must be present. Missing/changed/untrusted hooks or native diagnostics block.
+This code never writes trust or uses bypass flags. The readiness server is terminated
+as a process group once its response is received; unverified cleanup blocks execution.
+The output schema is an exclusive private temporary file, removed even on failure.
+
+The final no-model checks passed Claude prerequisites and the independent Codex
+hook-metadata exchange on the pinned WSL baseline. Codex's existing M0 account
+profile contains `config.toml`, so the adapter itself correctly reports unavailable
+for that profile. Nothing was changed to make it pass.
+
+Existing Claude account `settings.json`, project `.claude/settings.json` or
+`settings.local.json`, and Codex account/project `config.toml` block execution.
+Only metadata is inspected: configuration might contain secrets. Nothing is
+deleted, parsed, migrated or overwritten, and Codex's `--ignore-user-config` is
+not used. This intentionally supports an auth-only profile before explicit profile
+compatibility is implemented. Native managed restrictions are not overridden;
+enterprise/remote-managed configurations are not certified by these tests.
+
+## Parsing and local acceptance
+
+Call `executeValidated(adapter, request, expectedZodSchema, signal)` before accepting
+output. It validates the neutral envelope and expected plan/task/review payload,
+rejects contradictory success and ignored cancellation, and strips output from
+failures. A plan must additionally pass `validatePlan` for graph/path/check policy
+before persistence. Task identity, changed files, commits and deterministic test
+evidence still require the future workflow/integration engine.
+
+Malformed/truncated JSON, missing terminal output, conflicting multiple turns and
+errors with exit zero fail. Codex unknown event types are ignored; exact duplicate
+terminal events do not double count usage. Missing or invalid usage fields stay
+null. Stdout/stderr are bounded in memory, never logged by adapters; stderr warnings
+alone do not invalidate otherwise successful output. Cancellation preserves a
+cancelled status unless cleanup is unverified, which takes precedence as blocked.
+Timeout, missing executable, unsupported capabilities, native auth/rate/permission
+failures and invalid output have explicit neutral codes. Unknown native failures
+map to `PROCESS_FAILED` without returning raw error text.
+
+| Usage field | Claude source/meaning | Codex source/meaning |
+| --- | --- | --- |
+| inputTokens | literal `usage.input_tokens`, excludes additional cache counters | completed-turn `input_tokens`, includes cached subset |
+| outputTokens | `usage.output_tokens` | completed-turn `output_tokens` |
+| cachedInputTokens | `cache_read_input_tokens` | `cached_input_tokens`, subset of input |
+| reasoningTokens | null | `reasoning_output_tokens` when supplied, subset of output |
+| estimatedCostUsd | provider-reported `total_cost_usd`, never inferred | null |
+
+Claude cache-creation counters are deliberately unrepresented. These normalized
+fields are not comparable total prompt counts; do not sum overlapping subsets or
+infer subscription allowance. Native pricing/entitlement remains provider-owned.
+
+## Evidence limits
+
+Synthetic fixtures and injected runners validate both adapters against real local
+Zod plan/task/review contracts. A disposable Node shim verifies stdin and the real
+process boundary without a provider account. Tests exercise flags, budgets, parsing,
+native metadata rejection, cancellation and cleanup. M0 independently established
+the tiny structured schema, selected boundaries and explicit hook denial on its
+pinned flags; error/malformed hooks failed open for both providers.
+
+Full native acceptance of plan/task/review schemas and these stricter M2 profiles
+has not been live-tested. Managed MCP, all native tools, Windows provider isolation,
+hostile detached descendants and production worktree integration remain unverified.
+Do not register real adapters in the Flow CLI until the subsequent workflow/safety
+gates and separately approved compatibility checks are met.
+
+Official references and local help checked 2026-12-04:
+[Claude CLI](https://code.claude.com/docs/en/cli-reference),
+[Claude settings](https://code.claude.com/docs/en/settings),
+[Claude MCP](https://code.claude.com/docs/en/mcp),
+[Codex non-interactive](https://developers.openai.com/codex/noninteractive).

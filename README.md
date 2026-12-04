@@ -4,7 +4,7 @@ A local-first, provider-agnostic software engineering toolkit. Deterministic cod
 will own execution, approval and evidence; existing coding-agent CLIs will supply
 reasoning. Target projects can use any language or framework.
 
-This repository implements the **M0/M1 foundation only**. The current `plan`
+This repository implements the **M0–M2 foundation and provider adapters**. The current `plan`
 command returns a deterministic demonstration fixture; it does not plan or
 implement real work. No model is invoked by any implemented command.
 
@@ -64,8 +64,9 @@ crash leaves it behind, confirm that no Flow invocation is active, inspect the
 stored PID and artifacts, and remove only that lock manually. Never remove an
 active lock. No automatic stale-lock guessing or JSON repair is provided.
 
-No real adapters, scheduler, worktrees, build/verify/resume, native hooks or MCP
-integration are implemented. No commands execute configured checks yet. Paths
+Real adapters are available as library modules; the CLI still uses only the fake
+adapter. No scheduler, worktrees, build/verify/resume, hook installation or MCP
+integration is implemented. No commands execute configured checks yet. Paths
 are conservative and reject all symlinks and sensitive paths, including secret
 example files; sensitive task exceptions will require an explicit later policy.
 Process execution is shell-free, bounded and uses a minimal environment, which
@@ -89,5 +90,18 @@ never run as part of `flow doctor` or CI. See the [setup and smoke runbook](docs
 M0 and M1 gates are complete as of 2026-12-04 on the documented WSL baseline.
 Both providers passed the tested boundaries and explicit hook denial; deliberate
 hook errors/malformed responses failed open. These spike results do not enable
-real Flow execution. [M2 preparation](docs/m2-plan.md) defines the next adapter
-work; implementation has not started.
+real Flow execution.
+
+## M2 adapters
+
+`ClaudeAdapter` and `CodexAdapter` use the neutral `ProviderAdapter` contract with
+an injectable process-runner function. Callers supply absolute native executable,
+home/configuration paths and explicit model IDs per tier. No provider is registered
+in the CLI yet. `executeValidated` validates the envelope and expected Zod output;
+semantic plan/path validation still follows before persistence.
+
+Support is deliberately narrow: pinned Linux versions, no MCP, no unknown settings
+profiles, read-only readers and sandboxed shell-only developers. Tests use synthetic
+events and disposable processes, never accounts or live models. See
+[compatibility and limits](docs/provider-compatibility.md),
+[M2 plan](docs/m2-plan.md) and [the adapter decision](docs/decisions/0003-provider-adapters.md).

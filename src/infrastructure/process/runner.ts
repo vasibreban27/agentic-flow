@@ -11,6 +11,9 @@ export interface ProcessRequest {
   timeoutMs: number;
   maxOutputBytes?: number;
   signal?: AbortSignal;
+  env?: Readonly<Record<string, string>>;
+  // Bounded local protocols (e.g. readiness RPC); not used for model prompts.
+  onStdout?: (chunk: Buffer, send: (text: string) => void) => void;
 }
 export interface ProcessResult {
   reason: 'exit' | 'spawn-error' | 'timeout' | 'cancelled' | 'output-limit' | 'io-error';
@@ -34,11 +37,19 @@ export async function runProcess(request: ProcessRequest): Promise<ProcessResult
   const limit = request.maxOutputBytes ?? 1048576;
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 16777216) throw new Error('Invalid output limit');
   if (Buffer.byteLength(request.stdin ?? '') > 1048576) throw new Error('Process stdin exceeds size limit');
+  const env = minimalEnvironment();
+  for (const [key, value] of Object.entries(request.env ?? {})) {
+    // This map is trusted composition input, never agent output or inherited wholesale.
+    if (!/^[A-Z_][A-Z0-9_]*$/.test(key) || /^(NODE_OPTIONS|LD_.*|DYLD_.*|BASH_ENV|ENV|PYTHONPATH)$/.test(key)
+      || value.includes('\0')) throw new Error('Unsupported process environment override');
+    for (const inherited of Object.keys(env)) if (inherited.toUpperCase() === key) delete env[inherited];
+    env[key] = value;
+  }
   const started = performance.now();
   if (request.signal?.aborted) return {
     reason: 'cancelled', exitCode: null, stdout: '', stderr: '', durationMs: 0, cleanup: 'not-needed',
   };
-  const executable = await resolveExecutable(request.executable);
+  const executable = await resolveExecutable(request.executable, env.PATH);
   if (!executable) return {
     reason: 'spawn-error', exitCode: null, stdout: '', stderr: '',
     durationMs: performance.now() - started, cleanup: 'not-needed',
@@ -49,12 +60,13 @@ export async function runProcess(request: ProcessRequest): Promise<ProcessResult
   };
   return new Promise<ProcessResult>((resolve, reject) => {
     const child = spawn(executable, [...request.args], {
-      cwd: request.cwd, env: minimalEnvironment(), shell: false,
+      cwd: request.cwd, env, shell: false,
       detached: process.platform !== 'win32', windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
     });
     const stdout: Buffer[] = [];
     const stderr: Buffer[] = [];
     let captured = 0;
+    let inputBytes = Buffer.byteLength(request.stdin ?? '');
     let reason: ProcessResult['reason'] = 'exit';
     let cleanup: ProcessResult['cleanup'] = 'not-needed';
     let termination: Promise<void> = Promise.resolve();
@@ -107,7 +119,17 @@ export async function runProcess(request: ProcessRequest): Promise<ProcessResult
     const timer = setTimeout(() => stop('timeout'), request.timeoutMs);
     request.signal?.addEventListener('abort', abort, { once: true });
     if (request.signal?.aborted) abort();
-    child.stdout.on('data', (chunk: Buffer) => capture(chunk, stdout));
+    child.stdout.on('data', (chunk: Buffer) => {
+      capture(chunk, stdout);
+      if (reason !== 'exit') return;
+      try {
+        request.onStdout?.(chunk, text => {
+          inputBytes += Buffer.byteLength(text);
+          if (inputBytes > 1048576) throw new Error('Protocol input exceeds size limit');
+          if (reason === 'exit' && !finished) child.stdin.write(text);
+        });
+      } catch { stop('io-error'); }
+    });
     child.stderr.on('data', (chunk: Buffer) => capture(chunk, stderr));
     child.once('error', () => { reason = 'spawn-error'; finish(null); });
     child.once('close', code => finish(code));
@@ -119,7 +141,9 @@ export async function runProcess(request: ProcessRequest): Promise<ProcessResult
     });
     child.stdout.on('error', () => stop('io-error'));
     child.stderr.on('error', () => stop('io-error'));
-    if (hasInput) child.stdin.end(request.stdin);
+    if (request.onStdout) {
+      if (hasInput) child.stdin.write(request.stdin);
+    } else if (hasInput) child.stdin.end(request.stdin);
     else child.stdin.end();
   });
 }

@@ -29,6 +29,43 @@ it('preserves nonzero status and distinguishes a missing executable', async () =
   const missing = await runProcess({ executable: path.join(root, 'missing-executable'), args: [], cwd: root, timeoutMs: 3000 });
   expect(missing.reason).toBe('spawn-error');
 });
+it('passes only explicit environment context and refuses loader injection', async () => {
+  const root = await tempRoot();
+  const request = { executable: process.execPath, args: ['-e', 'console.log(JSON.stringify([process.env.HOME,process.env.FLOW_SYNTHETIC_SECRET??null]))'],
+    cwd: root, timeoutMs: 3000 };
+  process.env.FLOW_SYNTHETIC_SECRET = 'synthetic';
+  try {
+    const result = await runProcess({ ...request, env: { HOME: root } });
+    expect(JSON.parse(result.stdout)).toEqual([root, null]);
+    for (const env of [{ NODE_OPTIONS: '--require=untrusted' }, { LD_PRELOAD: '/untrusted' }, { HOME: '\0' }, { 'INVALID=KEY': 'x' }]) {
+      await expect(runProcess({ ...request, env })).rejects.toThrow('environment');
+    }
+  } finally { delete process.env.FLOW_SYNTHETIC_SECRET; }
+});
+it('exchanges a bounded local protocol across stdout chunks and closes stdin on cancellation', async () => {
+  const root = await tempRoot();
+  const controller = new AbortController();
+  let received = '';
+  const result = await runProcess({ executable: process.execPath,
+    args: ['-e', 'console.log("ready");process.stdin.on("data",b=>process.stdout.write(b))'], cwd: root, timeoutMs: 3000,
+    signal: controller.signal,
+    onStdout(chunk, send) {
+      received += chunk.toString();
+      if (received === 'ready\n') send('fixture €\n');
+      if (received.includes('fixture €')) controller.abort();
+    },
+  });
+  expect(result.reason).toBe('cancelled');
+  expect(result.stdout).toContain('fixture €');
+});
+it('bounds protocol writes and handles observer errors without escaping the runner', async () => {
+  const root = await tempRoot();
+  for (const onStdout of [() => { throw new Error('fixture'); }, (_chunk: Buffer, send: (text: string) => void) => send('x'.repeat(1048577))]) {
+    const result = await runProcess({ executable: process.execPath, args: ['-e', 'console.log("ready");setInterval(()=>{},1000)'],
+      cwd: root, timeoutMs: 3000, onStdout });
+    expect(result.reason).toBe('io-error');
+  }
+});
 it('resolves native executables from absolute PATH entries and refuses relative searches', async () => {
   expect(await resolveExecutable(path.basename(process.execPath), path.dirname(process.execPath))).toBe(process.execPath);
   expect(await resolveExecutable('untrusted-local-tool', `.${path.delimiter}`)).toBeNull();

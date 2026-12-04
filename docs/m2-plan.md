@@ -1,10 +1,16 @@
 # M2 handoff: provider adapters
 
-Status: prepared only; implementation has not started. Prepared 2026-12-04.
+Status: implemented 2026-12-04; deterministic verification is recorded in
+`docs/verification.md`. No M2 live calls were made.
 Source of scope: specification section 6 and the M2 roadmap exit gate.
 Read this file plus the current contracts instead of loading the entire smoke history.
 
 ## Starting point and boundaries
+
+The ordered plan below is retained as the implementation brief. The final adapter
+profile is intentionally narrower than general provider configuration: unknown
+settings profiles and linked Git roots block execution. See
+`docs/provider-compatibility.md` and ADR 0003 for the implemented decisions.
 
 M1 provides strict Zod contracts, the fake adapter, bounded shell-free process
 execution, atomic state and the fake plan/approval round trip. M0 evidence is in

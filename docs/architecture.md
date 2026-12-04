@@ -9,7 +9,9 @@ core contracts never import an adapter or CLI. The fake adapter implements the
 provider-neutral interface and returns scripted, untrusted output with unknown
 usage. Validation remains at the caller boundary. It refuses write/MCP requests.
 Real provider IDs, model names, event parsers and capability enforcement belong
-to M2 adapters, not core.
+to M2 adapters, not core. Both real adapters now exist as library modules; the CLI
+still registers only fake. `executeValidated` checks the neutral envelope and
+caller-selected Zod payload; semantic validation remains separate.
 
 ## Data contracts
 
@@ -17,8 +19,9 @@ to M2 adapters, not core.
 tasks/plans, usage, task/review reports, approval and state. Unknown fields fail.
 `npm run schemas` generates draft-7 JSON Schema into `schemas/`; do not edit those
 artifacts. Structural JSON Schema alone cannot enforce dependency graphs or safe
-filesystem paths. Provider-compatible schema restrictions need M2 fixtures; no
-cross-provider compatibility claim is made for the generated schemas yet.
+filesystem paths. M2 fixtures round-trip plan/task/review schemas through both
+parsers locally. Full native schema acceptance remains unverified without a new
+approved live test; no cross-provider native compatibility claim is made.
 
 Plans use repository-relative forward-slash paths, complete Git commit IDs,
 dependency/check identifiers, owned paths, acceptance criteria and optional-in-
@@ -58,10 +61,19 @@ is not guaranteed. Interrupted temporary files never become authoritative state.
   script wrappers are rejected. Executables resolve from absolute PATH entries
   before spawn, preventing implicit Windows cwd lookup. Output-limit and spawn
   failure are distinct results.
+- Adapters pass an explicit invocation environment, not inherited credentials.
+  Provider-specific environment names stay in adapters. The runner supports a
+  bounded stdout/stdin exchange only for local readiness RPC. Codex hook metadata
+  must match native effective trust and caller-reviewed hashes; no trust is written.
+- Existing unsupported settings profiles block real adapters; settings are never
+  read or overwritten. Native isolation prerequisites are rechecked per execution.
+  These checks are not a production safety certification; the CLI enables no real
+  workflow and M4 still owns independent worktree/scope/integration gates.
 - POSIX process groups are the supported cancellation mechanism. Windows tree
   cleanup is best effort and visibly unverified. Neither establishes sandboxing.
 - `doctor` records installation/version and advertised help flags. It never claims
   auth, sandbox, hooks or MCP isolation based on help text. It launches no model.
 
-M2 adds actual adapter implementations and fixtures. M3 adds workflow, context,
-discovery and resume. M4 adds worktree/integration safety; none are stubbed here.
+M2 implements bounded CLI adapters, parsers and normalization. M3 will add workflow,
+context, discovery and resume. M4 will add worktree/integration safety; neither
+future milestone is stubbed here. See [adapter compatibility](provider-compatibility.md).

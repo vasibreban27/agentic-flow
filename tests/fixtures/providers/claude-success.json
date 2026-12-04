@@ -1,0 +1,9 @@
+{
+  "type": "result",
+  "subtype": "success",
+  "is_error": false,
+  "session_id": "synthetic-session",
+  "structured_output": {"message": "fixture"},
+  "usage": {"input_tokens": 11, "output_tokens": 7, "cache_read_input_tokens": 20, "cache_creation_input_tokens": 5},
+  "total_cost_usd": 0.001
+}

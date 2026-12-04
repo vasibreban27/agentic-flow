@@ -52,6 +52,41 @@ Claude probes passed the tested read-only/workspace boundaries and demonstrated
 fail-open error/malformed hooks. Exactly 16 of 16 cumulative approved calls were
 used; the budget gate refused further dispatch before auth/reservation or a model.
 All six planned scenarios have now been observed for both pinned providers, with
-limitations documented. **M0 and M1 gates passed.** M2 is prepared in
-`docs/m2-plan.md` but not implemented. Native provider execution is still limited
-to the opt-in M0 harness; this is not P0 release acceptance or a general security certification.
+limitations documented. **M0 and M1 gates passed.** At that gate, M2 was prepared
+but not implemented and native execution was limited to the opt-in M0 harness.
+This is not P0 release acceptance or a general security certification.
+
+## M2 verification — 2026-12-04
+
+**M2 deterministic exit gate passed. No live calls or dependency installations.**
+
+| Check | Result |
+| --- | --- |
+| Windows `npm run check` | lint/typecheck/build pass; 176 tests pass, 3 POSIX-only skips |
+| WSL/Linux `npm run check` | lint/typecheck/build pass; all 179 tests pass |
+| `npm run schemas` + schema diff | pass; no generated contract changes |
+| Provider-neutral core imports | no real-adapter imports; existing protected provider-config paths retained |
+| Synthetic Claude/Codex results | locally validated plan, task and review outputs through `executeValidated` |
+| Native Claude no-model probe | ready on pinned WSL baseline; no hook readiness claim |
+| Native Codex profile probe | blocked, as intended: existing M0 account `config.toml` is unsupported |
+| Independent native Codex hooks/list check | reviewed native hash enabled/trusted; bounded RPC completes and server group terminates |
+
+New tests cover stderr warnings, malformed/truncated JSON, missing terminal events,
+duplicate cumulative usage, unknown events/counters, native errors with exit zero,
+auth/rate/permission mapping, output caps, cancellation/deadlines, unverified cleanup,
+strict argument/tool choices, changed/untrusted native hooks, preserved settings,
+aliased account paths, schema-file cleanup and rejected malformed neutral envelopes.
+A disposable Node provider shim exercises the real stdin/process boundary on Linux.
+Windows skips that shim and the two existing POSIX process-group tests.
+
+All native checks in M2 are version/help, local sandbox prerequisites or hook
+metadata RPC; none sends a model turn. M0's 16-call ledger and evidence are unchanged.
+Tests use no real auth data, account entitlement or network response as a fixture.
+Full native acceptance of plan/task/review schemas, the exact new profiles and
+managed/MCP configurations remain unverified. These limitations are explicit in
+`docs/provider-compatibility.md`; native hook failures still fail open.
+
+Real adapters are library modules only. The CLI remains fake-only and its existing
+plan/approval/status round trip passes through the shared local validation boundary.
+No workflow, scheduler, worktree, resume or integration engine was implemented.
+M3 remains the next milestone and has not started.

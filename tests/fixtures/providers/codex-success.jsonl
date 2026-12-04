@@ -1,0 +1,5 @@
+{"type":"thread.started","thread_id":"synthetic-thread"}
+{"type":"turn.started"}
+{"type":"future.event","payload":{"ignored":true}}
+{"type":"item.completed","item":{"id":"a","type":"agent_message","text":"{\"message\":\"fixture\"}"}}
+{"type":"turn.completed","usage":{"input_tokens":31,"cached_input_tokens":20,"output_tokens":7,"reasoning_output_tokens":3}}

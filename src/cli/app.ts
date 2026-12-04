@@ -1,5 +1,6 @@
 import { FakeAdapter } from '../adapters/fake/index.js';
-import { defaultConfig, executionResultSchema, idSchema, planSchema, stateSchema } from '../core/contracts/schemas.js';
+import { defaultConfig, idSchema, planSchema, stateSchema } from '../core/contracts/schemas.js';
+import { executeValidated } from '../core/contracts/execute.js';
 import { validateConfig, validatePlan } from '../core/policy/validate.js';
 import { approve, assertBinding, draftState } from '../core/state/approval.js';
 import { JsonStore } from '../infrastructure/filesystem/json-store.js';
@@ -88,11 +89,11 @@ export async function runCli(args: readonly string[], cwd: string): Promise<unkn
         checks: [], risk: 'normal', tier: 'balanced',
       }],
     }]);
-    const result = executionResultSchema.parse(await adapter.execute({
+    const result = await executeValidated(adapter, {
       runId: planId, taskId: 'plan', role: 'planner', tier: config.routing.planner,
       cwd: root, prompt: goal ?? '', outputSchema: z.toJSONSchema(planSchema),
       access: 'read-only', timeoutMs: 1000, allowedMcpServers: [],
-    }, new AbortController().signal));
+    }, planSchema, new AbortController().signal);
     if (result.status !== 'ok') throw new Error(`Fake provider failed: ${result.errorCode ?? result.status}`);
     const plan = await validatePlan(result.output, config, root);
     const state = draftState(plan, config);
