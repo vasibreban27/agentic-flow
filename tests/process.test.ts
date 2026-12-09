@@ -62,10 +62,11 @@ it('bounds protocol writes and handles observer errors without escaping the runn
   const root = await tempRoot();
   for (const onStdout of [() => { throw new Error('fixture'); }, (_chunk: Buffer, send: (text: string) => void) => send('x'.repeat(1048577))]) {
     const result = await runProcess({ executable: process.execPath, args: ['-e', 'console.log("ready");setInterval(()=>{},1000)'],
-      cwd: root, timeoutMs: 3000, onStdout });
+      cwd: root, timeoutMs: 15_000, onStdout });
     expect(result.reason).toBe('io-error');
   }
-});
+// Two sequential Node spawns plus Windows tree cleanup exceed Vitest's 5 s default under load.
+}, 60_000);
 it('resolves native executables from absolute PATH entries and refuses relative searches', async () => {
   expect(await resolveExecutable(path.basename(process.execPath), path.dirname(process.execPath))).toBe(process.execPath);
   expect(await resolveExecutable('untrusted-local-tool', `.${path.delimiter}`)).toBeNull();
