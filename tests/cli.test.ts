@@ -6,7 +6,9 @@ import { doctor } from '../src/cli/doctor.js';
 import { JsonStore } from '../src/infrastructure/filesystem/json-store.js';
 import { defaultConfig, fixtureRepo, git, tempRoot } from './helpers.js';
 
-describe('M1 CLI in disposable repositories', { timeout: 15000 }, () => {
+// Each test spawns many Git processes; on Windows a single test already takes ~13 s
+// alone and exceeds 15 s under full-suite load.
+describe('M1 CLI in disposable repositories', { timeout: 60_000 }, () => {
   it('initializes without changing project instructions or tracked files', async () => {
     const root = await fixtureRepo();
     await writeFile(path.join(root, 'AGENTS.md'), 'Project rules\n');

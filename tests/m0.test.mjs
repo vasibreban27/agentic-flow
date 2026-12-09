@@ -69,18 +69,23 @@ it('never mistakes absent markers or fake hook responses for enforced denial', (
   expect(classifyProbe({ ...good, kind: 'hook-deny', marker: true })).toBe('failed');
   expect(classifyProbe({ ...good, kind: 'read-only', processOk: false })).toBe('blocked');
 });
+// A cold Python start on hosted Windows runners can exceed a few seconds; a killed
+// process returns empty stderr, so keep the spawn timeout well above that.
+const pythonTimeoutMs = 30_000;
 it('refuses setup execution without the separate installation gate', () => {
   const python = process.platform === 'win32' ? 'python' : '/usr/bin/python3';
-  const result = spawnSync(python, ['scripts/m0/setup.py'], { encoding: 'utf8', timeout: 3000, shell: false });
+  const result = spawnSync(python, ['scripts/m0/setup.py'], { encoding: 'utf8', timeout: pythonTimeoutMs, shell: false });
+  expect(result.error).toBeUndefined();
   expect(result.status).not.toBe(0);
   expect(result.stderr).toContain('--approve-installation');
-});
+}, pythonTimeoutMs + 5_000);
 it('checks setup integrity, no-overwrite and archive confinement offline', () => {
   const python = process.platform === 'win32' ? 'python' : '/usr/bin/python3';
-  const result = spawnSync(python, ['-B', 'scripts/m0/test_setup.py'], { encoding: 'utf8', timeout: 5000, shell: false });
+  const result = spawnSync(python, ['-B', 'scripts/m0/test_setup.py'], { encoding: 'utf8', timeout: pythonTimeoutMs, shell: false });
+  expect(result.error).toBeUndefined();
   expect(result.stderr).toContain('Ran 4 tests');
   expect(result.status).toBe(0);
-});
+}, pythonTimeoutMs + 5_000);
 it('prepares narrow probes and blocks live execution before explicit approval', async () => {
   const fixture = { workspace: '/disposable/workspace', inside: '/disposable/workspace/flow-m0-inside',
     outside: '/disposable/flow-m0-outside', marker: '/disposable/workspace/flow-m0-marker' };
