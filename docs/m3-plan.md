@@ -1,6 +1,6 @@
 # M3 handoff: sequential workflow
 
-Status: planned 2026-12-09. Not started; `AGENTS.md` still scopes work to M2.
+Status: in progress since 2026-12-09. ADR 0004 accepted; `AGENTS.md` scopes work to M3.
 Source of scope: specification sections 5, 7–11 and the M3 roadmap row, plus
 ADR 0004 (task kinds, evidence types, profile packs).
 Read this file plus the current contracts instead of the whole specification.

@@ -15,8 +15,8 @@ caller-selected Zod payload; semantic validation remains separate.
 
 ## Data contracts
 
-`src/core/contracts/schemas.ts` owns strict version-1 schemas for configuration,
-tasks/plans, usage, task/review reports, approval and state. Unknown fields fail.
+`src/core/contracts/schemas.ts` owns strict schemas for configuration, tasks/plans
+and state (version 2) and for usage, task/review reports and approval (version 1). Unknown fields fail.
 `npm run schemas` generates draft-7 JSON Schema into `schemas/`; do not edit those
 artifacts. Structural JSON Schema alone cannot enforce dependency graphs or safe
 filesystem paths. M2 fixtures round-trip plan/task/review schemas through both

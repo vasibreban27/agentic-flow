@@ -6,8 +6,8 @@ commands live in `.claude/repo.json`. Product scope lives in `AGENTS.md` and
 
 ## Scope gate
 
-- Current milestone is in `AGENTS.md`. M0–M2 are done. Do not implement a later
-  milestone (M3+) unless the user asks for it explicitly in this session.
+- Current milestone is in `AGENTS.md`: M3, sliced in `docs/m3-plan.md`. M0–M2 are
+  done. Do not implement M4 or later unless the user asks for it explicitly.
 - Design decisions go in `docs/decisions/NNNN-<slug>.md` (short ADR, next free
   number). Milestone briefs are `docs/m<N>-plan.md`.
 - Ask before installing dependencies, adding one, or making a live model call.

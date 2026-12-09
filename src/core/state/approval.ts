@@ -13,9 +13,9 @@ export function hash(value: unknown): string {
 }
 export function draftState(plan: Plan, config: Config): State {
   return stateSchema.parse({
-    schemaVersion: 1, planId: plan.id, planHash: hash(planSchema.parse(plan)),
+    schemaVersion: 2, planId: plan.id, planHash: hash(planSchema.parse(plan)),
     configHash: hash(configSchema.parse(config)), baseCommit: plan.baseCommit,
-    status: 'draft', approval: null,
+    status: 'draft', approval: null, evidence: [], attestations: [],
   });
 }
 export function assertBinding(state: State, plan: Plan, config: Config, head: string): void {
@@ -24,7 +24,7 @@ export function assertBinding(state: State, plan: Plan, config: Config, head: st
     if (state[field] !== expected[field]) throw new Error(`Approval binding changed: ${field}; create a new draft`);
   }
   if (head !== plan.baseCommit) throw new Error('HEAD changed; create a new draft');
-  if (state.status === 'approved') {
+  if (state.status !== 'draft') {
     const approval = approvalSchema.parse(state.approval);
     for (const field of ['planHash', 'configHash', 'baseCommit'] as const) {
       if (approval[field] !== state[field]) throw new Error(`Invalid approval: ${field}`);

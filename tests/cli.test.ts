@@ -14,7 +14,7 @@ describe('M1 CLI in disposable repositories', { timeout: 60_000 }, () => {
     await writeFile(path.join(root, 'AGENTS.md'), 'Project rules\n');
     await writeFile(path.join(root, '.gitignore'), 'existing\n');
     const before = await git(root, ['status', '--porcelain']);
-    await expect(runCli(['init'], root)).resolves.toHaveProperty('initialized', true);
+    await expect(runCli(['init'], root)).resolves.toMatchObject({ initialized: true, checks: ['human-review'] });
     expect(await new JsonStore(root).read('config.json')).toEqual(defaultConfig());
     expect(await readFile(path.join(root, 'AGENTS.md'), 'utf8')).toBe('Project rules\n');
     expect(await readFile(path.join(root, '.gitignore'), 'utf8')).toBe('existing\n');
@@ -57,6 +57,21 @@ describe('M1 CLI in disposable repositories', { timeout: 60_000 }, () => {
     await store.write('plans/interrupted.json', { ...await store.read('plans/demo.json') as object, id: 'interrupted' });
     await expect(runCli(['status', 'interrupted'], root)).rejects.toThrow();
     await expect(runCli(['plan', 'Demo', '--provider', 'fake', '--id', 'interrupted'], root)).rejects.toThrow('already exists');
+  });
+  it('fails closed on version 1 config, plan and state records', async () => {
+    const root = await fixtureRepo();
+    await runCli(['init'], root);
+    await runCli(['plan', 'Demo', '--provider', 'fake', '--id', 'demo'], root);
+    const store = new JsonStore(root);
+    const state = await store.read('state/demo.json') as object;
+    await store.write('state/demo.json', { ...state, schemaVersion: 1 });
+    await expect(runCli(['status', 'demo'], root)).rejects.toThrow('schema version 1');
+    await store.write('state/demo.json', state);
+    const plan = await store.read('plans/demo.json') as object;
+    await store.write('plans/demo.json', { ...plan, schemaVersion: 1 });
+    await expect(runCli(['status', 'demo'], root)).rejects.toThrow('schema version 1');
+    await store.write('config.json', { ...defaultConfig(), schemaVersion: 1 });
+    await expect(runCli(['status', 'demo'], root)).rejects.toThrow('schema version 1');
   });
   it('does not invoke real providers or accept malformed arguments', async () => {
     const root = await tempRoot();

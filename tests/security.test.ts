@@ -19,7 +19,7 @@ it('validates new files using existing ancestors and rejects symlink/junction es
   const outside = await tempRoot();
   await symlink(outside, path.join(root, 'src'), process.platform === 'win32' ? 'junction' : 'dir');
   await expect(validatePlan(samplePlan(), defaultConfig(), root)).rejects.toThrow('Symlink');
-  const config = { ...defaultConfig(), checks: { unit: { executable: 'node', args: [], cwd: 'src/new', timeoutSeconds: 1 } } };
+  const config = { ...defaultConfig(), checks: { unit: { executable: 'node', args: [], cwd: 'src/new', timeoutSeconds: 1, evidence: { type: 'exit-code' } } } };
   await expect(validateConfig(config, root)).rejects.toThrow('Symlink');
 });
 it('rejects Flow state redirected through a junction', async () => {

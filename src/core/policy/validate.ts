@@ -1,10 +1,12 @@
-import { configSchema, planSchema } from '../contracts/schemas.js';
+import { assertNotVersionOne, configSchema, planSchema } from '../contracts/schemas.js';
 import type { Config, Plan } from '../contracts/schemas.js';
 import { assertUnprotected, confinedPath, relativePath } from './paths.js';
 
 export async function validateConfig(input: unknown, root: string): Promise<Config> {
+  assertNotVersionOne(input, 'config');
   const config = configSchema.parse(input);
-  for (const check of Object.values(config.checks)) {
+  for (const [id, check] of Object.entries(config.checks)) {
+    if (!('executable' in check)) continue;
     if (/[\x00-\x1f]/.test(check.executable) || /\.(cmd|bat|ps1)$/i.test(check.executable)
       || /[|;&<>`]/.test(check.executable)
       || /^(?:.*[/\\])?(?:sh|bash|zsh|cmd(?:\.exe)?|powershell(?:\.exe)?|pwsh(?:\.exe)?)$/i.test(check.executable)) {
@@ -14,10 +16,31 @@ export async function validateConfig(input: unknown, root: string): Promise<Conf
     relativePath(check.cwd, true);
     if (check.cwd !== '.') assertUnprotected(check.cwd);
     await confinedPath(root, check.cwd, true);
+    if (check.evidence.type === 'metric') {
+      // Like an owned path: the metric file may not exist yet.
+      const file = check.evidence.file;
+      try {
+        relativePath(file);
+        assertUnprotected(file);
+        await confinedPath(root, file);
+      } catch (error) {
+        throw new Error(`Check ${id}: invalid metric file: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
   }
   return config;
 }
+
+type Kind = Plan['tasks'][number]['kind'];
+const kindRoles: Record<Kind, readonly string[]> = {
+  implement: ['developer', 'tester'], spike: ['planner'], experiment: ['developer'],
+  docs: ['developer'], ops: ['planner'],
+};
+const singleMarkdown: ReadonlySet<Kind> = new Set<Kind>(['spike', 'ops']);
+const manualOnly: ReadonlySet<Kind> = new Set<Kind>(['spike', 'ops']);
+
 export async function validatePlan(input: unknown, config: Config, root: string): Promise<Plan> {
+  assertNotVersionOne(input, 'plan');
   const plan = planSchema.parse(input);
   const tasks = new Map(plan.tasks.map(task => [task.id, task]));
   if (tasks.size !== plan.tasks.length) throw new Error('Duplicate task id');
@@ -35,14 +58,27 @@ export async function validatePlan(input: unknown, config: Config, root: string)
   }
   for (const task of plan.tasks) {
     visit(task.id);
+    const types: string[] = [];
     for (const check of task.checks) {
-      if (!Object.hasOwn(config.checks, check)) throw new Error(`Unknown check: ${check}`);
+      const definition = Object.hasOwn(config.checks, check) ? config.checks[check] : undefined;
+      if (!definition) throw new Error(`Unknown check: ${check}`);
+      types.push(definition.evidence.type);
     }
     for (const inputPath of [...task.owns, ...task.readFirst]) {
       relativePath(inputPath);
       assertUnprotected(inputPath);
       await confinedPath(root, inputPath);
     }
+    const fail = (rule: string): never => { throw new Error(`Task ${task.id} (${task.kind}): ${rule}`); };
+    if (!kindRoles[task.kind].includes(task.role)) {
+      fail(`role ${task.role} is not allowed; expected ${kindRoles[task.kind].join(' or ')}`);
+    }
+    if (singleMarkdown.has(task.kind) && (task.owns.length !== 1 || !task.owns[0]?.endsWith('.md'))) {
+      fail('must own exactly one path ending in .md');
+    }
+    if (types.length === 0) fail('needs at least one check');
+    if (manualOnly.has(task.kind) && types.some(type => type !== 'manual')) fail('checks must all be manual');
+    if (task.kind === 'experiment' && !types.includes('metric')) fail('needs at least one metric check');
   }
   return plan;
 }
