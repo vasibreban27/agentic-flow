@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "branches": {
+    "base": "codex/foundation",
+    "protected": [
+      "codex/foundation",
+      "main"
+    ],
+    "environments": {},
+    "naming": {
+      "ticket": "feature/NEX-{ticket}-{slug}",
+      "no_ticket": "chore/{slug}"
+    }
+  },
+  "components": [
+    {
+      "id": "agentic-flow",
+      "kind": "other",
+      "stack": "node",
+      "commands": {
+        "build": "npm run build",
+        "test": "npm test",
+        "lint": "npm run lint",
+        "typecheck": "npm run typecheck",
+        "check": "npm run check"
+      }
+    }
+  ]
+}
