@@ -1,7 +1,7 @@
 # ADR 0004: task kinds, evidence types and profile packs
 
-Status: proposed 2026-12-09, to settle before M3 contracts are written.
-Documentation only. No code, schema or dependency change in this ADR.
+Status: accepted 2026-12-09 for M3 (proposed the same day). Decisions settled
+at acceptance are in the last section and take precedence over the text above them.
 
 ## Context
 
@@ -54,7 +54,7 @@ reports a pass.
 
 | Type | Passes when | Milestone |
 | --- | --- | --- |
-| `exit-code` (default) | the process exits with zero | M3 |
+| `exit-code` | the process exits with zero | M3 |
 | `metric` | the process exits with zero, and a bounded JSON file it wrote inside the workspace has a value at a JSON Pointer that meets a numeric comparison (`>=`, `<=`, `==`) | M3 |
 | `manual` | a human records an attestation for each checklist item through the CLI; the attestation binds plan hash and current commit | M3 |
 | `artifact` | a named path exists, stays within limits and optionally validates against a bundled JSON Schema | P1 |
@@ -114,10 +114,20 @@ user-installed or shared packs, exporting packs as native Claude Code or Codex
 plugins, and integration with other toolkits' rule files. Each needs its own
 ADR after M3 works end to end.
 
-## Open questions
+## Settled at acceptance
 
-1. Should `spike` and `ops` reports live under `docs/` in the project, or only
-   under `.flow/reports/` unless the user opts in?
-2. Is a single numeric comparison enough for `metric`, or do experiments need
-   comparison against the recorded baseline (relative change) in M3?
-3. Which three packs are worth shipping first, given their fixture and test cost?
+1. `evidence` is required on every check; there is no implicit `exit-code` default.
+2. Plan tasks use only `planner`, `developer` and `tester`. `reviewer` and
+   `security-auditor` run inside `verify`, not as plan tasks. `implement` accepts
+   `developer` or `tester`; the other kinds use the role in decision 2's table.
+3. `spike` and `ops` own exactly one Markdown path and need at least one check,
+   all of type `manual`. The planner proposes the path (usually under `docs/`);
+   approval reviews it like any owned path. Reviewer acceptance replaces this in
+   the `verify` slice if it proves useful.
+4. `metric` compares against a fixed approved threshold only. Baseline-relative
+   comparison waits for real experiment use.
+5. `flow init` writes one `manual` check, `human-review`, so a new configuration
+   can validate a plan without approving any executable command.
+6. Only changed contracts move to version 2: plan, configuration and state.
+   Task and review reports and the approval record stay at version 1.
+7. First packs, after M3: `node`, `python`, `docs`.
