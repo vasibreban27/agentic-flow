@@ -5,3 +5,4 @@ coverage/
 .idea/
 *.tsbuildinfo
 __pycache__/
+.claude/cucicode/*.local.json
