@@ -42,7 +42,7 @@ node /absolute/path/to/agentic-flow/dist/cli/index.js status demo
 Use an absolute Windows path instead when running PowerShell. `init` writes only
 Flow-owned artifacts. Its `.flow/.gitignore` ignores all Flow artifacts, including
 itself; existing project instructions, ignore files and provider settings are preserved.
-Checks and MCP servers are empty by default. The fake fixture owns `example.txt`
+MCP servers are empty by default, and the only check is the manual `human-review`. The fake fixture owns `example.txt`
 but never creates or edits it. Approval grants no execution capability in M1.
 
 Plan IDs are unique; rerunning with the same ID fails. Approval binds the validated

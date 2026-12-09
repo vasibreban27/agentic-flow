@@ -14,8 +14,42 @@ export const errorCodeSchema = z.enum([
   'POLICY_DENIED', 'UNSUPPORTED_CAPABILITY', 'PROCESS_FAILED',
 ]);
 
+// RFC 6901 JSON Pointer: empty, or segments where '~' only appears as ~0 or ~1.
+const pointerSchema = z.string().max(256).regex(/^(?:\/(?:[^/~]|~[01])*)*$/);
+export const evidenceTypeSchema = z.enum(['exit-code', 'metric', 'manual']);
+const processEvidenceSchema = z.discriminatedUnion('type', [
+  z.strictObject({ type: z.literal('exit-code') }),
+  z.strictObject({
+    type: z.literal('metric'), file: z.string().min(1).max(1024), pointer: pointerSchema,
+    comparison: z.enum(['>=', '<=', '==']), threshold: z.number().finite(),
+  }),
+]);
+const manualEvidenceSchema = z.strictObject({
+  type: z.literal('manual'), checklist: z.array(text).min(1).max(32),
+});
+const processCheckSchema = z.strictObject({
+  executable: z.string().min(1).max(1024),
+  args: z.array(z.string().max(8192)).max(128),
+  cwd: z.string().min(1).max(1024),
+  timeoutSeconds: z.number().int().min(1).max(86400),
+  evidence: processEvidenceSchema,
+});
+const manualCheckSchema = z.strictObject({ evidence: manualEvidenceSchema });
+export const checkSchema = z.union([processCheckSchema, manualCheckSchema]);
+export type Check = z.infer<typeof checkSchema>;
+
+// Version 1 records predate task kinds and check evidence; no migrator exists.
+export function assertNotVersionOne(input: unknown, record: 'config' | 'plan' | 'state'): void {
+  if (typeof input !== 'object' || input === null || !('schemaVersion' in input) || input.schemaVersion !== 1) return;
+  const fresh = 're-run `flow init` in a fresh `.flow` directory';
+  const action = record === 'config' ? fresh
+    : record === 'plan' ? 'create a new plan with a new plan id'
+      : `${fresh} or create a new plan id`;
+  throw new Error(`The ${record} uses schema version 1, which is no longer supported; ${action}`);
+}
+
 export const configSchema = z.strictObject({
-  schemaVersion: z.literal(1),
+  schemaVersion: z.literal(2),
   defaultProvider: idSchema,
   routing: z.strictObject({ planner: tierSchema, developer: tierSchema, reviewer: tierSchema }),
   execution: z.strictObject({
@@ -27,35 +61,33 @@ export const configSchema = z.strictObject({
     taskTimeoutMinutes: z.number().positive().max(1440),
     targetContextTokens: z.number().int().positive().max(100000),
   }),
-  checks: z.record(idSchema, z.strictObject({
-    executable: z.string().min(1).max(1024),
-    args: z.array(z.string().max(8192)).max(128),
-    cwd: z.string().min(1).max(1024),
-    timeoutSeconds: z.number().int().min(1).max(86400),
-  })),
+  checks: z.record(idSchema, checkSchema),
   mcp: z.strictObject({ enabledServers: ids }),
 });
 export type Config = z.infer<typeof configSchema>;
 export function defaultConfig(): Config {
   return configSchema.parse({
-    schemaVersion: 1, defaultProvider: 'fake',
+    schemaVersion: 2, defaultProvider: 'fake',
     routing: { planner: 'advanced', developer: 'balanced', reviewer: 'balanced' },
     execution: {
       maxParallel: 1, maxAttemptsPerTask: 2, maxReviewFixRounds: 1,
       maxAgentCalls: 12, maxRunMinutes: 45, taskTimeoutMinutes: 15, targetContextTokens: 6000,
     },
-    checks: {}, mcp: { enabledServers: [] },
+    checks: { 'human-review': { evidence: {
+      type: 'manual', checklist: ['A person reviewed the result against the acceptance criteria'],
+    } } },
+    mcp: { enabledServers: [] },
   });
 }
 
 export const taskSchema = z.strictObject({
-  id: idSchema, title: text, role: roleSchema, dependsOn: ids,
+  id: idSchema, title: text, kind: z.enum(['implement', 'spike', 'experiment', 'docs', 'ops']), role: roleSchema, dependsOn: ids,
   owns: paths.min(1), readFirst: paths,
   acceptanceCriteria: z.array(text).min(1).max(64), checks: ids,
   risk: z.enum(['normal', 'sensitive']), tier: tierSchema,
 });
 export const planSchema = z.strictObject({
-  schemaVersion: z.literal(1), id: idSchema, goal: text, baseCommit: commitSchema,
+  schemaVersion: z.literal(2), id: idSchema, goal: text, baseCommit: commitSchema,
   tasks: z.array(taskSchema).min(1).max(256),
   decisions: z.array(z.strictObject({ subject: text, decision: text, rationale: text })).max(32),
 });
@@ -95,16 +127,33 @@ export const approvalSchema = z.strictObject({
   schemaVersion: z.literal(1), planHash: hashSchema, configHash: hashSchema,
   baseCommit: commitSchema, approvedAt: z.iso.datetime(),
 });
+export const evidenceRecordSchema = z.strictObject({
+  checkId: idSchema, taskId: idSchema.nullable(), type: evidenceTypeSchema,
+  outcome: z.enum(['pass', 'fail', 'error']), exitCode: z.number().int().nullable(),
+  metricValue: z.number().finite().nullable(), commit: commitSchema, recordedAt: z.iso.datetime(),
+});
+export const attestationSchema = z.strictObject({
+  checkId: idSchema, taskId: idSchema.nullable(), items: z.array(text).min(1).max(32),
+  planHash: hashSchema, commit: commitSchema, attestedAt: z.iso.datetime(),
+});
 export const stateSchema = z.strictObject({
-  schemaVersion: z.literal(1), planId: idSchema, planHash: hashSchema,
+  schemaVersion: z.literal(2), planId: idSchema, planHash: hashSchema,
   configHash: hashSchema, baseCommit: commitSchema,
-  status: z.enum(['draft', 'approved']), approval: approvalSchema.nullable(),
+  status: z.enum(['draft', 'approved', 'running', 'built', 'verifying', 'verified', 'blocked', 'complete']),
+  approval: approvalSchema.nullable(),
+  evidence: z.array(evidenceRecordSchema).max(1024),
+  attestations: z.array(attestationSchema).max(256),
 });
 export type State = z.infer<typeof stateSchema>;
+export function parseState(input: unknown): State {
+  assertNotVersionOne(input, 'state');
+  return stateSchema.parse(input);
+}
 
 // Single schema source. Provider compatibility remains an M2 fixture/live gate.
 export const schemas = {
   config: configSchema, plan: planSchema, task: taskSchema, usage: usageSchema,
   'task-report': taskReportSchema, 'review-report': reviewReportSchema,
-  approval: approvalSchema, state: stateSchema, 'execution-result': executionResultSchema,
+  approval: approvalSchema, state: stateSchema,
+  'evidence-record': evidenceRecordSchema, attestation: attestationSchema, 'execution-result': executionResultSchema,
 };

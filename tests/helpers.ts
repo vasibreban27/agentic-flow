@@ -17,10 +17,10 @@ export async function tempRoot(): Promise<string> {
 }
 export function samplePlan(): Plan {
   return {
-    schemaVersion: 1, id: 'demo', goal: 'Demonstrate contracts', baseCommit: 'a'.repeat(40), decisions: [],
-    tasks: [{ id: 'T1', title: 'Implement example', role: 'developer', dependsOn: [],
+    schemaVersion: 2, id: 'demo', goal: 'Demonstrate contracts', baseCommit: 'a'.repeat(40), decisions: [],
+    tasks: [{ id: 'T1', title: 'Implement example', kind: 'implement', role: 'developer', dependsOn: [],
       owns: ['src/example.ts'], readFirst: [], acceptanceCriteria: ['Pass the check'],
-      checks: [], risk: 'normal', tier: 'balanced' }],
+      checks: ['human-review'], risk: 'normal', tier: 'balanced' }],
   };
 }
 export { defaultConfig };

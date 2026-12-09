@@ -1,5 +1,5 @@
 import { FakeAdapter } from '../adapters/fake/index.js';
-import { defaultConfig, idSchema, planSchema, stateSchema } from '../core/contracts/schemas.js';
+import { defaultConfig, idSchema, parseState, planSchema } from '../core/contracts/schemas.js';
 import { executeValidated } from '../core/contracts/execute.js';
 import { validateConfig, validatePlan } from '../core/policy/validate.js';
 import { approve, assertBinding, draftState } from '../core/state/approval.js';
@@ -49,8 +49,9 @@ export async function runCli(args: readonly string[], cwd: string): Promise<unkn
     // A self-ignoring file avoids modifying the project's existing .gitignore.
     // It is deliberately created with exclusive open by the store's text helper.
     await store.initializeIgnore();
-    await store.write('config.json', defaultConfig());
-    return { initialized: true, defaultProvider: 'fake', checks: [], mcpServers: [] };
+    const config = defaultConfig();
+    await store.write('config.json', config);
+    return { initialized: true, defaultProvider: 'fake', checks: Object.keys(config.checks), mcpServers: [] };
   });
   if (id === undefined) throw new Error('Missing plan id');
   const planId = id;
@@ -58,7 +59,7 @@ export async function runCli(args: readonly string[], cwd: string): Promise<unkn
     const config = await validateConfig(await store.read('config.json'), root);
     const plan = await validatePlan(await store.read(`plans/${planId}.json`), config, root);
     if (plan.id !== planId) throw new Error('Stored plan id mismatch');
-    const state = stateSchema.parse(await store.read(`state/${planId}.json`));
+    const state = parseState(await store.read(`state/${planId}.json`));
     return { config, plan, state };
   };
   if (command === 'status') {
@@ -81,12 +82,12 @@ export async function runCli(args: readonly string[], cwd: string): Promise<unkn
       throw new Error('Plan id already exists; use a new id');
     }
     const adapter = new FakeAdapter([{
-      schemaVersion: 1, id: planId, goal, baseCommit: head, decisions: [],
+      schemaVersion: 2, id: planId, goal, baseCommit: head, decisions: [],
       tasks: [{
-        id: 'T1', title: 'Fake fixture: demonstrate a task contract', role: 'developer',
+        id: 'T1', title: 'Fake fixture: demonstrate a task contract', kind: 'implement', role: 'developer',
         dependsOn: [], owns: ['example.txt'], readFirst: [],
         acceptanceCriteria: ['Replace this fixture with a reviewed real plan in a later milestone'],
-        checks: [], risk: 'normal', tier: 'balanced',
+        checks: ['human-review'], risk: 'normal', tier: 'balanced',
       }],
     }]);
     const result = await executeValidated(adapter, {

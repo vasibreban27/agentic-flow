@@ -4,7 +4,7 @@
   "properties": {
     "schemaVersion": {
       "type": "number",
-      "const": 1
+      "const": 2
     },
     "defaultProvider": {
       "type": "string",
@@ -102,39 +102,132 @@
         "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
       },
       "additionalProperties": {
-        "type": "object",
-        "properties": {
-          "executable": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 1024
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "executable": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1024
+              },
+              "args": {
+                "maxItems": 128,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "maxLength": 8192
+                }
+              },
+              "cwd": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1024
+              },
+              "timeoutSeconds": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 86400
+              },
+              "evidence": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "const": "exit-code"
+                      }
+                    },
+                    "required": [
+                      "type"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "const": "metric"
+                      },
+                      "file": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 1024
+                      },
+                      "pointer": {
+                        "type": "string",
+                        "maxLength": 256,
+                        "pattern": "^(?:\\/(?:[^/~]|~[01])*)*$"
+                      },
+                      "comparison": {
+                        "type": "string",
+                        "enum": [
+                          ">=",
+                          "<=",
+                          "=="
+                        ]
+                      },
+                      "threshold": {
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "file",
+                      "pointer",
+                      "comparison",
+                      "threshold"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            },
+            "required": [
+              "executable",
+              "args",
+              "cwd",
+              "timeoutSeconds",
+              "evidence"
+            ],
+            "additionalProperties": false
           },
-          "args": {
-            "maxItems": 128,
-            "type": "array",
-            "items": {
-              "type": "string",
-              "maxLength": 8192
-            }
-          },
-          "cwd": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 1024
-          },
-          "timeoutSeconds": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 86400
+          {
+            "type": "object",
+            "properties": {
+              "evidence": {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "const": "manual"
+                  },
+                  "checklist": {
+                    "minItems": 1,
+                    "maxItems": 32,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 8192
+                    }
+                  }
+                },
+                "required": [
+                  "type",
+                  "checklist"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "evidence"
+            ],
+            "additionalProperties": false
           }
-        },
-        "required": [
-          "executable",
-          "args",
-          "cwd",
-          "timeoutSeconds"
-        ],
-        "additionalProperties": false
+        ]
       }
     },
     "mcp": {

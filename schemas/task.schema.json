@@ -11,6 +11,16 @@
       "minLength": 1,
       "maxLength": 8192
     },
+    "kind": {
+      "type": "string",
+      "enum": [
+        "implement",
+        "spike",
+        "experiment",
+        "docs",
+        "ops"
+      ]
+    },
     "role": {
       "type": "string",
       "enum": [
@@ -85,6 +95,7 @@
   "required": [
     "id",
     "title",
+    "kind",
     "role",
     "dependsOn",
     "owns",
