@@ -3,6 +3,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { runCli } from '../src/cli/app.js';
 import { doctor } from '../src/cli/doctor.js';
+import { readJournal } from '../src/infrastructure/filesystem/journal.js';
 import { JsonStore } from '../src/infrastructure/filesystem/json-store.js';
 import { defaultConfig, fixtureRepo, git, tempRoot } from './helpers.js';
 
@@ -27,8 +28,10 @@ describe('M1 CLI in disposable repositories', { timeout: 60_000 }, () => {
     const draft = await runCli(['plan', 'Demo contract', '--provider', 'fake', '--id', 'demo'], root);
     expect(draft).toMatchObject({ demonstration: true, state: { status: 'draft' }, usage: { inputTokens: null } });
     expect(await runCli(['status', 'demo'], root)).toHaveProperty('status', 'draft');
+    expect((await readJournal(new JsonStore(root), 'demo')).map(item => [item.seq, item.event])).toEqual([[0, 'draft']]);
     expect(await runCli(['approve', 'demo'], root)).toHaveProperty('status', 'approved');
     expect(await runCli(['status', 'demo'], root)).toHaveProperty('status', 'approved');
+    expect((await readJournal(new JsonStore(root), 'demo')).map(item => [item.seq, item.event])).toEqual([[0, 'draft'], [1, 'approve']]);
     await expect(runCli(['approve', 'demo'], root)).rejects.toThrow('Only a draft');
     await expect(runCli(['plan', 'Demo', '--provider', 'fake', '--id', 'demo'], root)).rejects.toThrow('already exists');
     expect(await git(root, ['status', '--porcelain'])).toBe('');
@@ -106,6 +109,18 @@ describe('M1 CLI in disposable repositories', { timeout: 60_000 }, () => {
     await expect(runCli(['attest', 'demo', 'human-review', '--confirm'], root)).rejects.toThrow('already');
     await runCli(['attest', 'demo', 'human-review', '--task', 'T1', '--confirm'], root);
     expect(await runCli(['status', 'demo'], root)).toHaveProperty('attestations.length', 2);
+    expect(await readJournal(new JsonStore(root), 'demo')).toHaveLength(2);
+  });
+  it('status does not repair a journal left behind by a crash', async () => {
+    const root = await fixtureRepo();
+    await runCli(['init'], root);
+    await runCli(['plan', 'Demo', '--provider', 'fake', '--id', 'demo'], root);
+    await runCli(['approve', 'demo'], root);
+    const file = path.join(root, '.flow/state/demo.jsonl');
+    const first = (await readFile(file, 'utf8')).split('\n')[0]!;
+    await writeFile(file, `${first}\n`);
+    expect(await runCli(['status', 'demo'], root)).toHaveProperty('status', 'approved');
+    expect(await readFile(file, 'utf8')).toBe(`${first}\n`);
   });
   it('refuses to attest a non-manual check', async () => {
     const root = await fixtureRepo();

@@ -1,0 +1,109 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "properties": {
+    "seq": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "at": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+    },
+    "event": {
+      "type": "string",
+      "enum": [
+        "draft",
+        "approve",
+        "start-run",
+        "resume-run",
+        "start-task",
+        "task-built",
+        "task-verified",
+        "block",
+        "finish-build",
+        "start-verify",
+        "verify-passed",
+        "complete",
+        "reconcile"
+      ]
+    },
+    "from": {
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": [
+            "draft",
+            "approved",
+            "running",
+            "built",
+            "verifying",
+            "verified",
+            "blocked",
+            "complete"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "to": {
+      "type": "string",
+      "enum": [
+        "draft",
+        "approved",
+        "running",
+        "built",
+        "verifying",
+        "verified",
+        "blocked",
+        "complete"
+      ]
+    },
+    "taskId": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "stop": {
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": [
+            "scope",
+            "decision",
+            "blocked",
+            "limit"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "head": {
+      "type": "string",
+      "pattern": "^(?:[a-f0-9]{40}|[a-f0-9]{64})$"
+    }
+  },
+  "required": [
+    "seq",
+    "at",
+    "event",
+    "from",
+    "to",
+    "taskId",
+    "stop",
+    "head"
+  ],
+  "additionalProperties": false
+}

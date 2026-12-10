@@ -11,7 +11,7 @@ const now = '2026-01-01T00:00:00.000Z';
 
 function approvedState(config: Config = defaultConfig()): State {
   const plan = planSchema.parse(samplePlan());
-  return approve(draftState(plan, config), plan, config, head, now);
+  return approve(draftState(plan, config, now), plan, config, head, now);
 }
 
 describe('resolvePointer', () => {
@@ -67,6 +67,8 @@ describe('attestations', () => {
       planHash: state.planHash, commit: head, attestedAt: now,
     }]);
     expect(next.status).toBe('approved');
+    expect(next.seq).toBe(state.seq);
+    expect(next.lastEvent).toEqual(state.lastEvent);
   });
   it('findAttestation ignores other commits, plan hashes and task bindings', () => {
     const state = attest(approvedState(), plan, config, 'human-review', null, head, now);
@@ -80,7 +82,7 @@ describe('attestations', () => {
     expect(findAttestation(forTask, 'human-review', null, head)).toBeUndefined();
   });
   it('rejects drafts, unknown and non-manual checks, unusable bindings and duplicates', () => {
-    const draft = draftState(plan, config);
+    const draft = draftState(plan, config, now);
     expect(() => attest(draft, plan, config, 'human-review', null, head, now)).toThrow('approve the plan first');
     const state = approvedState();
     expect(() => attest(state, plan, config, 'nope', null, head, now)).toThrow('Unknown check');

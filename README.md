@@ -44,6 +44,7 @@ Flow-owned artifacts. Its `.flow/.gitignore` ignores all Flow artifacts, includi
 itself; existing project instructions, ignore files and provider settings are preserved.
 MCP servers are empty by default, and the only check is the manual `human-review`. The fake fixture owns `example.txt`
 but never creates or edits it. Approval grants no execution capability in M1.
+Each plan also has an append-only journal, `.flow/state/<id>.jsonl`, with one event per state change.
 
 `flow attest <plan-id> <check-id> [--task <task-id>] --confirm` records that a person
 completed every item of a manual check's checklist. It needs an approved plan and
@@ -64,6 +65,9 @@ JSON replacement uses same-directory private temporary files and rename. A crash
 before rename leaves the previous snapshot; abandoned `*.tmp` files are ignored.
 A crash between plan and draft writes leaves an incomplete draft, which fails
 closed and reserves that plan ID. Use a new ID; recovery/resume automation is M3.
+State is written before its journal event, so a crash can leave the journal one event
+behind; the next state save repairs it, a torn last journal line is discarded, and any
+other journal corruption fails closed. `flow status` never repairs.
 
 The exclusive `.flow/state/mutation.lock` prevents cooperating CLI writers. If a
 crash leaves it behind, confirm that no Flow invocation is active, inspect the

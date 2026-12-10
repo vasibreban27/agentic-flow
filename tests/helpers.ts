@@ -23,6 +23,12 @@ export function samplePlan(): Plan {
       checks: ['human-review'], risk: 'normal', tier: 'balanced' }],
   };
 }
+export function twoTaskPlan(): Plan {
+  const plan = samplePlan();
+  const first = plan.tasks[0]!;
+  return { ...plan, tasks: [first, { ...first, id: 'T2', dependsOn: ['T1'] }] };
+}
+export const testNow = '2026-01-01T00:00:00.000Z';
 export { defaultConfig };
 export async function git(root: string, args: string[]): Promise<string> {
   const result = await runProcess({ executable: 'git', args, cwd: root, timeoutMs: 10000 });

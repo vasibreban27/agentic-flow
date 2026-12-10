@@ -4,6 +4,7 @@ import { executeValidated } from '../core/contracts/execute.js';
 import { validateConfig, validatePlan } from '../core/policy/validate.js';
 import { approve, assertBinding, draftState } from '../core/state/approval.js';
 import { attest } from '../core/state/evidence.js';
+import { saveState } from '../infrastructure/filesystem/journal.js';
 import { JsonStore } from '../infrastructure/filesystem/json-store.js';
 import { doctor } from './doctor.js';
 import { headCommit, repositoryRoot } from './git.js';
@@ -96,7 +97,7 @@ export async function runCli(args: readonly string[], cwd: string): Promise<unkn
     if (command === 'approve') {
       const { config, plan, state } = await load();
       const approved = approve(state, plan, config, head, new Date().toISOString());
-      await store.write(`state/${planId}.json`, approved);
+      await saveState(store, planId, approved);
       return approved;
     }
     if (command === 'attest') {
@@ -104,7 +105,7 @@ export async function runCli(args: readonly string[], cwd: string): Promise<unkn
       const { config, plan, state } = await load();
       assertBinding(state, plan, config, head);
       const next = attest(state, plan, config, checkId, taskId, head, new Date().toISOString());
-      await store.write(`state/${planId}.json`, next);
+      await saveState(store, planId, next);
       return { attestation: next.attestations.at(-1), status: next.status };
     }
     const config = await validateConfig(await store.read('config.json'), root);
@@ -127,9 +128,9 @@ export async function runCli(args: readonly string[], cwd: string): Promise<unkn
     }, planSchema, new AbortController().signal);
     if (result.status !== 'ok') throw new Error(`Fake provider failed: ${result.errorCode ?? result.status}`);
     const plan = await validatePlan(result.output, config, root);
-    const state = draftState(plan, config);
+    const state = draftState(plan, config, new Date().toISOString());
     await store.write(`plans/${planId}.json`, plan);
-    await store.write(`state/${planId}.json`, state);
+    await saveState(store, planId, state);
     return { demonstration: true, plan, state, usage: result.usage };
   });
 }

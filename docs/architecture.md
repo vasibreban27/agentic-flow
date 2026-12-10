@@ -42,15 +42,43 @@ library callers run checks so far; no CLI command does. Manual checks are never
 run: `flow attest` records a person's attestation bound to plan hash and HEAD.
 Usage has explicit nullable fields; unavailable is not zero.
 Task reports are worker claims; a later engine must obtain independent evidence.
-Stop reasons are represented but gain state-machine transitions only in M3.
+Stop reasons (`scope`, `decision`, `blocked`, `limit`) all map to the `blocked` plan status.
 
 ## Approval and storage
 
-The only implemented transition is `draft -> approved`. The canonical hash sorts
+The canonical hash sorts
 object keys, preserves array order and uses SHA-256 over validated JSON. State
 binds plan ID/content, complete config and base commit. Approval repeats those
 bindings in the same atomic state file; there is no separate approval-file crash
-window. Reads validate records and current HEAD. No transition to execution exists.
+window. Reads validate records and current HEAD: `draft` and `approved` need HEAD to equal
+the plan base commit; later statuses need `state.expectedHead`.
+
+## Workflow state
+
+`src/core/workflow/transitions.ts` holds pure functions (no I/O, input never mutated).
+Each returns a new state with `seq + 1`, a `lastEvent` and a passing `assertConsistent`;
+anything else throws. Plan status: `draft -> approved` (approve), `approved -> running`
+(`startRun`), `running -> built` (`finishBuild`, all tasks verified), `built -> verifying`,
+`verifying -> verified`, `verified -> complete`, and `running|verifying -> blocked` (`block`)
+with `blocked -> running` (`resumeRun`). A `scope`, `decision` or `limit` stop needs
+`approvedRecovery: true` to resume; `blocked` does not.
+
+Task progress is `{ id, status, attempts, commit }`: `pending -> running` (`startTask`,
+attempts + 1, one task at a time, dependencies verified) `-> built -> verified` (commit
+recorded, `expectedHead` follows it) or `blocked`. A task that used all attempts turns
+`startTask` into a `limit` block.
+
+Every state change appends one event to `.flow/state/<id>.jsonl` (one strict JSON object
+per line, at most 4096 bytes per line, 4 MiB per file, `seq` contiguous from 0). `saveState`
+writes the state atomically first, then appends `state.lastEvent`. A crash in between leaves
+the journal one event behind; the next `saveState` repairs it from the stored state's
+`lastEvent`. A torn final line (no newline) is ignored and removed on the next append; any
+other bad line, a gap or a duplicate `seq` fails closed. `status` is read-only and never repairs.
+
+`reconcile` compares observed HEAD with `expectedHead`. If they match nothing changes. If
+exactly one task is `built`, HEAD's parent is `expectedHead` and its `Flow-Plan:` / `Flow-Task:`
+trailers name this plan and task, the Flow commit landed before the state write and the task
+becomes `verified` (event `reconcile`). Any other HEAD movement is refused.
 
 `.flow/config.json`, `.flow/plans/<id>.json` and `.flow/state/<id>.json` are bounded
 JSON. The CLI never overwrites an existing plan ID or config. A short project
