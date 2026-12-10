@@ -138,9 +138,24 @@ export async function runBuild(state: State, plan: Plan, config: Config, ports: 
       if (record.outcome !== 'pass') return stop('blocked', taskId, `Check ${checkId} ${record.outcome}`);
     }
 
+    // Checks are project code too: rescan, so a check that writes outside the task's scope
+    // (a metric file, build output) blocks here instead of leaking into the next task.
+    const afterChecks: string[] = [];
+    if (await ports.git.head() !== headBefore) afterChecks.push('HEAD moved while checks ran');
+    if (await ports.git.branch() !== branchBefore) afterChecks.push('the checked-out branch changed while checks ran');
+    const toCommit = await ports.git.changes();
+    for (const file of toCommit) {
+      if (!owned(file, task.owns)) afterChecks.push(`${file} was changed by a check and is not owned by the task`);
+      else if (protectedPath(file)) afterChecks.push(`${file} is a protected path`);
+      else if (!await ports.isConfined(file)) afterChecks.push(`${file} is a symlink or escapes the repository`);
+    }
+    if (afterChecks.length > 0) {
+      return stop('scope', taskId, `Scope violation after checks: ${afterChecks.join('; ')}; ignore check outputs in Git or own them`);
+    }
+
     let commit: string;
     try {
-      commit = await ports.git.commit(changed, message(plan, task));
+      commit = await ports.git.commit(toCommit, message(plan, task));
     } catch (error) {
       return stop('blocked', taskId, `Commit failed: ${error instanceof Error ? error.message : String(error)}`);
     }

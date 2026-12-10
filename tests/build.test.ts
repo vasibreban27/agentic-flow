@@ -238,6 +238,37 @@ describe('runBuild with real Git', { timeout: 180_000 }, () => {
       expect(final.tasks[0]?.status).toBe('blocked');
       expect(await readFile(path.join(h.root, 'src/one.ts'), 'utf8')).toBe('content\n');
     });
+    it('blocks with scope when a passing check writes outside the task, and commits nothing', async () => {
+      const first = samplePlan().tasks[0]!;
+      const h = await harness({
+        config: { checks: { ...defaultConfig().checks, writes: {
+          executable: process.execPath, args: ['-e', `require('fs').writeFileSync('metric.json', '{}')`],
+          cwd: '.', timeoutSeconds: 30, evidence: { type: 'exit-code' },
+        } } },
+        plan: { ...samplePlan(), id: 'demo', tasks: [{ ...first, id: 'T1', owns: ['src/one.ts'], checks: ['writes'] }] },
+      });
+      const final = await run(h, worker(async () => { await put(h.root, 'src/one.ts'); }));
+      expect(final.status).toBe('blocked');
+      expect(final.stop).toMatchObject({ reason: 'scope', taskId: 'T1' });
+      expect(final.stop?.detail).toContain('metric.json was changed by a check');
+      expect(final.evidence).toMatchObject([{ checkId: 'writes', outcome: 'pass' }]);
+      expect(await cached(h.root)).toBe('');
+      expect(await repository.head(h.root)).toBe(h.base);
+    });
+    it('commits an owned file that a passing check rewrites', async () => {
+      const first = samplePlan().tasks[0]!;
+      const h = await harness({
+        config: { checks: { ...defaultConfig().checks, format: {
+          executable: process.execPath, args: ['-e', `require('fs').writeFileSync('src/one.ts', 'formatted\\n')`],
+          cwd: '.', timeoutSeconds: 30, evidence: { type: 'exit-code' },
+        } } },
+        plan: { ...samplePlan(), id: 'demo', tasks: [{ ...first, id: 'T1', owns: ['src/one.ts'], checks: ['format'] }] },
+      });
+      const final = await run(h, worker(async () => { await put(h.root, 'src/one.ts'); }));
+      expect(final.status).toBe('built');
+      expect(await git(h.root, ['show', 'HEAD:src/one.ts'])).toBe('formatted');
+      expect(await git(h.root, ['status', '--porcelain'])).toBe('');
+    });
     it('records evidence for an erroring check', async () => {
       const first = samplePlan().tasks[0]!;
       const h = await harness({ plan: { ...samplePlan(), id: 'demo', tasks: [

@@ -134,6 +134,9 @@ signal. The CLI builds the ports from `src/infrastructure/git/repository.ts`,
   (exact case), pass `assertUnprotected` and be confined (no symlinks). A worker
   commit, a branch switch or a changed Flow plan or config is also a `scope` stop.
   Nothing is staged, reverted or deleted on a stop.
+- Checks are project code, so Flow rescans after they run with the same rules: a
+  check that writes an unowned file (a metric file, build output) is a `scope` stop;
+  ignore such outputs in Git or own them. An owned file a check rewrites is committed.
 - Only when every process check passes does Flow `git add -A` exactly the changed
   paths and commit with `flow(<plan>/<task>): <title>` and `Flow-Plan` / `Flow-Task`
   trailers. Repository hooks and signing configuration apply. If the process stops
