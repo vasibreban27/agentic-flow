@@ -62,6 +62,12 @@ trailers. Current limitation: the fake provider refuses `workspace-write` access
 a CLI build blocks on the first task until real providers are wired in; the engine
 itself is exercised by tests with inline adapters.
 
+`flow discover` shows the project profile Flow derives from Git's file list
+(modules by manifest, CI and instruction files) and caches it in `.flow/cache/`.
+`flow context <plan-id> <task-id>` shows the exact prompt a build would send for a
+task, with the token estimate and what was included or pruned. Neither command
+calls a model; repository text in the prompt is redacted and marked as untrusted.
+
 Plan IDs are unique; rerunning with the same ID fails. Approval binds the validated
 plan, complete configuration and current base commit. Changes invalidate status
 and approval: create a new draft with a new ID after review. This is a local

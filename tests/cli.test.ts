@@ -119,6 +119,34 @@ describe('M1 CLI in disposable repositories', { timeout: 60_000 }, () => {
     ]);
     expect(await git(root, ['status', '--porcelain'])).toBe('');
   });
+  it('discovers the project profile and caches it inside .flow only', async () => {
+    const root = await fixtureRepo();
+    await expect(runCli(['discover'], root)).rejects.toThrow('flow init');
+    await runCli(['init'], root);
+    await writeFile(path.join(root, 'package.json'), '{}\n');
+    await writeFile(path.join(root, 'AGENTS.md'), 'Project rules\n');
+    const profile = await runCli(['discover'], root) as { modules: unknown[]; instructions: string[]; key: string };
+    expect(profile.modules).toEqual([{ path: '.', ecosystem: 'node', manifests: ['package.json'] }]);
+    expect(profile.instructions).toEqual(['AGENTS.md']);
+    expect(await runCli(['discover'], root)).toEqual(profile);
+    expect(await git(root, ['status', '--porcelain', '--untracked-files=all'])).toBe('?? AGENTS.md\n?? package.json'.trim());
+    await expect(runCli(['discover', 'extra'], root)).rejects.toThrow('no arguments');
+  });
+  it('previews a task prompt without a model call or a state change', async () => {
+    const root = await fixtureRepo();
+    await runCli(['init'], root);
+    await runCli(['plan', 'Demo', '--provider', 'fake', '--id', 'demo'], root);
+    const before = await readFile(path.join(root, '.flow/state/demo.json'), 'utf8');
+    const preview = await runCli(['context', 'demo', 'T1'], root) as {
+      prompt: string; included: string[]; omitted: string[]; overBudget: boolean; estimatedTokens: number;
+    };
+    expect(preview.included.slice(0, 5)).toEqual(['policy', 'role', 'skill', 'task', 'output-rules']);
+    expect(preview.prompt).toContain('"owns":["example.txt"]');
+    expect(preview.estimatedTokens).toBeGreaterThan(0);
+    expect(await readFile(path.join(root, '.flow/state/demo.json'), 'utf8')).toBe(before);
+    await expect(runCli(['context', 'demo', 'T9'], root)).rejects.toThrow('Unknown task');
+    await expect(runCli(['context', 'demo'], root)).rejects.toThrow('Usage');
+  });
   it('records manual attestations bound to plan hash and HEAD', async () => {
     const root = await fixtureRepo();
     await runCli(['init'], root);

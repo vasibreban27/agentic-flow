@@ -175,10 +175,27 @@ export function parseState(input: unknown): State {
   return stateSchema.parse(input);
 }
 
+export const maxProfileEntries = 256;
+export const ecosystemSchema = z.enum([
+  'node', 'jvm', 'python', 'go', 'rust', 'dotnet', 'php', 'cmake', 'ruby', 'elixir', 'swift', 'dart',
+]);
+export const projectProfileSchema = z.strictObject({
+  schemaVersion: z.literal(1), key: hashSchema, truncated: z.boolean(), fileCount: count,
+  modules: z.array(z.strictObject({
+    path: z.string().min(1).max(1024), ecosystem: ecosystemSchema,
+    manifests: z.array(z.string().min(1).max(1024)).min(1).max(64),
+  })).max(maxProfileEntries),
+  ci: z.array(z.string().min(1).max(1024)).max(maxProfileEntries),
+  instructions: z.array(z.string().min(1).max(1024)).max(maxProfileEntries),
+});
+export type Profile = z.infer<typeof projectProfileSchema>;
+export type PlanTask = Plan['tasks'][number];
+
 // Single schema source. Provider compatibility remains an M2 fixture/live gate.
 export const schemas = {
   config: configSchema, plan: planSchema, task: taskSchema, usage: usageSchema,
   'task-report': taskReportSchema, 'review-report': reviewReportSchema,
   approval: approvalSchema, state: stateSchema, 'journal-event': journalEventSchema,
   'evidence-record': evidenceRecordSchema, attestation: attestationSchema, 'execution-result': executionResultSchema,
+  'project-profile': projectProfileSchema,
 };

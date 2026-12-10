@@ -23,6 +23,8 @@ export interface BuildPorts {
   bindings(): Promise<{ planHash: string; configHash: string }>;
   // confinedPath without throwing: false for symlinks, escapes and unsafe spellings.
   isConfined(path: string): Promise<boolean>;
+  // Builds the worker prompt for a task (roles, skills, discovery, excerpts); no model call.
+  compose(task: PlanTask, state: State): Promise<string>;
   save(state: State): Promise<void>;
   now(): string;
   signal: AbortSignal;
@@ -30,11 +32,6 @@ export interface BuildPorts {
 
 const buildableKinds: ReadonlySet<PlanTask['kind']> = new Set<PlanTask['kind']>(['implement', 'docs', 'experiment']);
 const detailLimit = 8192;
-const instruction = [
-  'Implement only this task. Edit only the paths it owns.',
-  'Do not commit, push, switch branches or install anything.',
-  'Return the task report as structured output.',
-].join(' ');
 
 function cap(text: string): string {
   return text.length > detailLimit ? `${text.slice(0, detailLimit - 3)}...` : text;
@@ -44,10 +41,6 @@ function owned(file: string, owns: readonly string[]): boolean {
 }
 function protectedPath(file: string): boolean {
   try { assertUnprotected(file); return false; } catch { return true; }
-}
-function prompt(task: PlanTask): string {
-  const { id, title, kind, owns, readFirst, acceptanceCriteria } = task;
-  return `${instruction}\n\n${JSON.stringify({ id, title, kind, owns, readFirst, acceptanceCriteria })}`;
 }
 function message(plan: Plan, task: PlanTask): string {
   const title = task.title.replace(/\s+/g, ' ').trim();
@@ -94,7 +87,7 @@ export async function runBuild(state: State, plan: Plan, config: Config, ports: 
     if (current.status === 'blocked') return current;
 
     const result = await executeValidated(ports.adapter, {
-      runId: plan.id, taskId, role: task.role, tier: task.tier, cwd: ports.root, prompt: prompt(task),
+      runId: plan.id, taskId, role: task.role, tier: task.tier, cwd: ports.root, prompt: await ports.compose(task, current),
       outputSchema: z.toJSONSchema(taskReportSchema) as Record<string, unknown>, access: 'workspace-write',
       timeoutMs: config.execution.taskTimeoutMinutes * 60_000, allowedMcpServers: [],
     }, taskReportSchema, ports.signal);

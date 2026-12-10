@@ -93,6 +93,7 @@ async function harness(setup: Setup = {}) {
       configHash: hash(configSchema.parse(await store.read('config.json'))),
     }),
     isConfined: async file => { try { await confinedPath(root, file); return true; } catch { return false; } },
+    compose: async (task, current) => `COMPOSED ${task.id} at seq ${current.seq}`,
     save: next => saveState(store, planned.id, next), now: () => testNow, signal: new AbortController().signal,
     ...over,
   });
@@ -124,7 +125,8 @@ describe('runBuild with real Git', { timeout: 180_000 }, () => {
       runId: 'demo', role: 'developer', tier: 'balanced', cwd: h.root, access: 'workspace-write',
       timeoutMs: 15 * 60_000, allowedMcpServers: [],
     });
-    expect(requests[0]?.prompt).toContain('"owns":["src/one.ts"]');
+    // The prompt comes from the compose port, with the state current at dispatch time.
+    expect(requests.map(request => request.prompt)).toEqual(['COMPOSED T1 at seq 3', 'COMPOSED T2 at seq 6']);
 
     const log = (await git(h.root, ['log', '--format=%H', `${h.base}..HEAD`])).split('\n').reverse();
     expect(log).toHaveLength(2);
