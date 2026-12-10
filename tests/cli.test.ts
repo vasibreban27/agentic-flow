@@ -84,6 +84,41 @@ describe('M1 CLI in disposable repositories', { timeout: 60_000 }, () => {
     }
     expect(await runCli(['--help'], root)).toContain('flow attest');
   });
+  it('rejects malformed build commands', async () => {
+    const root = await tempRoot();
+    for (const args of [['build'], ['build', 'demo'], ['build', 'demo', '--provider', 'codex'],
+      ['build', 'demo', '--provider', 'fake', '--extra'], ['build', '../escape', '--provider', 'fake']]) {
+      await expect(runCli(args, root), args.join(' ')).rejects.toThrow();
+    }
+    await expect(runCli(['build', 'demo'], root)).rejects.toThrow('Usage: flow build');
+    expect(await runCli(['--help'], root)).toContain('flow build');
+  });
+  it('refuses to build a draft', async () => {
+    const root = await fixtureRepo();
+    await runCli(['init'], root);
+    await runCli(['plan', 'Demo', '--provider', 'fake', '--id', 'demo'], root);
+    const before = await readFile(path.join(root, '.flow/state/demo.json'), 'utf8');
+    await expect(runCli(['build', 'demo', '--provider', 'fake'], root)).rejects.toThrow('approved');
+    expect(await readFile(path.join(root, '.flow/state/demo.json'), 'utf8')).toBe(before);
+  });
+  it('blocks a fake-provider build on the first task because the fake refuses workspace-write', async () => {
+    const root = await fixtureRepo();
+    await runCli(['init'], root);
+    await runCli(['plan', 'Demo', '--provider', 'fake', '--id', 'demo'], root);
+    await runCli(['approve', 'demo'], root);
+    const result = await runCli(['build', 'demo', '--provider', 'fake'], root) as {
+      status: string; tasks: { id: string; status: string }[]; stop: { reason: string; detail: string };
+    };
+    expect(result.status).toBe('blocked');
+    expect(result.tasks).toMatchObject([{ id: 'T1', status: 'blocked' }]);
+    expect(result.stop.reason).toBe('blocked');
+    expect(result.stop.detail).toContain('UNSUPPORTED_CAPABILITY');
+    expect(await runCli(['status', 'demo'], root)).toHaveProperty('status', 'blocked');
+    expect((await readJournal(new JsonStore(root), 'demo')).map(item => item.event)).toEqual([
+      'draft', 'approve', 'start-run', 'start-task', 'block',
+    ]);
+    expect(await git(root, ['status', '--porcelain'])).toBe('');
+  });
   it('records manual attestations bound to plan hash and HEAD', async () => {
     const root = await fixtureRepo();
     await runCli(['init'], root);

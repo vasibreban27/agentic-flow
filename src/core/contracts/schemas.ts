@@ -48,6 +48,9 @@ export function assertNotVersionOne(input: unknown, record: 'config' | 'plan' | 
   throw new Error(`The ${record} uses schema version 1, which is no longer supported; ${action}`);
 }
 
+const branchNameSchema = z.string().regex(/^[A-Za-z0-9._/-]{1,255}$/)
+  .refine(name => !name.includes('..') && !name.startsWith('-') && !name.startsWith('/'));
+
 export const configSchema = z.strictObject({
   schemaVersion: z.literal(2),
   defaultProvider: idSchema,
@@ -63,6 +66,7 @@ export const configSchema = z.strictObject({
   }),
   checks: z.record(idSchema, checkSchema),
   mcp: z.strictObject({ enabledServers: ids }),
+  branches: z.strictObject({ protected: z.array(branchNameSchema).min(1).max(32) }),
 });
 export type Config = z.infer<typeof configSchema>;
 export function defaultConfig(): Config {
@@ -77,6 +81,7 @@ export function defaultConfig(): Config {
       type: 'manual', checklist: ['A person reviewed the result against the acceptance criteria'],
     } } },
     mcp: { enabledServers: [] },
+    branches: { protected: ['main', 'master', 'develop', 'development', 'staging', 'production'] },
   });
 }
 

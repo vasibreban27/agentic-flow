@@ -1,11 +1,15 @@
 import { FakeAdapter } from '../adapters/fake/index.js';
-import { defaultConfig, idSchema, parseState, planSchema } from '../core/contracts/schemas.js';
+import { configSchema, defaultConfig, idSchema, parseState, planSchema } from '../core/contracts/schemas.js';
 import { executeValidated } from '../core/contracts/execute.js';
+import { confinedPath } from '../core/policy/paths.js';
 import { validateConfig, validatePlan } from '../core/policy/validate.js';
-import { approve, assertBinding, draftState } from '../core/state/approval.js';
+import { approve, assertBinding, draftState, hash } from '../core/state/approval.js';
 import { attest } from '../core/state/evidence.js';
+import { runBuild } from '../core/workflow/build.js';
+import { runCheck } from '../infrastructure/checks/run-check.js';
 import { saveState } from '../infrastructure/filesystem/journal.js';
 import { JsonStore } from '../infrastructure/filesystem/json-store.js';
+import * as repository from '../infrastructure/git/repository.js';
 import { doctor } from './doctor.js';
 import { headCommit, repositoryRoot } from './git.js';
 import { z } from 'zod';
@@ -17,10 +21,13 @@ const help = `Agentic Flow M0-M3 foundation
   flow approve <plan-id>
   flow status <plan-id>
   flow attest <plan-id> <check-id> [--task <task-id>] --confirm
+  flow build <plan-id> --provider fake
 
 Fake planning demonstrates validation and approval; it does not implement the goal.
 Attest records that a person completed every item of a manual check's checklist.
-Build, verify, resume and real providers are not available yet.`;
+Build runs approved tasks one at a time and commits each verified task from Flow.
+The fake provider refuses workspace-write access, so a CLI build blocks on the first
+task until real providers arrive; verify, resume and real providers are not available yet.`;
 
 export async function runCli(args: readonly string[], cwd: string): Promise<unknown> {
   const [command, ...rest] = args;
@@ -32,7 +39,7 @@ export async function runCli(args: readonly string[], cwd: string): Promise<unkn
     if (rest.length) throw new Error('doctor takes no arguments');
     return doctor(cwd);
   }
-  if (!['init', 'plan', 'approve', 'status', 'attest'].includes(command)) throw new Error(`Unknown or unavailable command: ${command}`);
+  if (!['init', 'plan', 'approve', 'status', 'attest', 'build'].includes(command)) throw new Error(`Unknown or unavailable command: ${command}`);
   if (command === 'init' && rest.length) throw new Error('init takes no arguments');
   let id: string | undefined;
   let goal: string | undefined;
@@ -55,6 +62,11 @@ export async function runCli(args: readonly string[], cwd: string): Promise<unkn
     if (!confirmed) {
       throw new Error('Attestation requires --confirm: it records that a person completed every checklist item');
     }
+  } else if (command === 'build') {
+    if (rest.length !== 3 || rest[1] !== '--provider' || rest[2] !== 'fake') {
+      throw new Error('Usage: flow build <plan-id> --provider fake');
+    }
+    id = idSchema.parse(rest[0]);
   } else if (command === 'plan') {
     if (rest.length !== 5 || rest[1] !== '--provider' || rest[2] !== 'fake' || rest[3] !== '--id') {
       throw new Error('Usage: flow plan <goal> --provider fake --id <plan-id>');
@@ -78,6 +90,7 @@ export async function runCli(args: readonly string[], cwd: string): Promise<unkn
   });
   if (id === undefined) throw new Error('Missing plan id');
   const planId = id;
+  const abort = new AbortController();
   const load = async () => {
     const config = await validateConfig(await store.read('config.json'), root);
     const plan = await validatePlan(await store.read(`plans/${planId}.json`), config, root);
@@ -94,6 +107,31 @@ export async function runCli(args: readonly string[], cwd: string): Promise<unkn
   }
   return store.locked(async () => {
     const head = await headCommit(root);
+    if (command === 'build') {
+      const { config, plan, state } = await load();
+      assertBinding(state, plan, config, head);
+      const stored = async (name: string, parse: (input: unknown) => unknown) => {
+        try { return hash(parse(await store.read(name))); } catch { return 'unreadable'; }
+      };
+      const final = await runBuild(state, plan, config, {
+        git: {
+          head: () => repository.head(root), branch: () => repository.branch(root),
+          changes: () => repository.changes(root),
+          commit: (paths, message) => repository.commit(root, paths, message),
+        },
+        adapter: new FakeAdapter([]), root,
+        runCheck: async (checkId, check, taskId, commit) => (await runCheck({
+          root, checkId, check, taskId, commit, now: () => new Date().toISOString(), signal: abort.signal,
+        })).record,
+        bindings: async () => ({
+          planHash: await stored(`plans/${planId}.json`, input => planSchema.parse(input)),
+          configHash: await stored('config.json', input => configSchema.parse(input)),
+        }),
+        isConfined: async file => { try { await confinedPath(root, file); return true; } catch { return false; } },
+        save: next => saveState(store, planId, next), now: () => new Date().toISOString(), signal: abort.signal,
+      });
+      return { status: final.status, tasks: final.tasks, stop: final.stop };
+    }
     if (command === 'approve') {
       const { config, plan, state } = await load();
       const approved = approve(state, plan, config, head, new Date().toISOString());
