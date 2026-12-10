@@ -45,6 +45,12 @@ itself; existing project instructions, ignore files and provider settings are pr
 MCP servers are empty by default, and the only check is the manual `human-review`. The fake fixture owns `example.txt`
 but never creates or edits it. Approval grants no execution capability in M1.
 
+`flow attest <plan-id> <check-id> [--task <task-id>] --confirm` records that a person
+completed every item of a manual check's checklist. It needs an approved plan and
+`--confirm`, and binds the record to the plan hash and the current HEAD, so a new
+commit invalidates it. No CLI command runs process checks yet; the library function
+that does is used by later workflow slices.
+
 Plan IDs are unique; rerunning with the same ID fails. Approval binds the validated
 plan, complete configuration and current base commit. Changes invalidate status
 and approval: create a new draft with a new ID after review. This is a local
