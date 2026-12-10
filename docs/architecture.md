@@ -118,8 +118,8 @@ is not guaranteed. Interrupted temporary files never become authoritative state.
 
 `runBuild` (`src/core/workflow/build.ts`) is core code over injected ports: Git
 (`head`, `branch`, `changes`, `commit`), the provider adapter, `runCheck`, `bindings`
-(rehash of the stored plan and config), `isConfined`, `save`, `now` and an abort
-signal. The CLI builds the ports from `src/infrastructure/git/repository.ts`,
+(rehash of the stored plan and config), `isConfined`, `compose` (the worker prompt),
+`save`, `now` and an abort signal. The CLI builds the ports from `src/infrastructure/git/repository.ts`,
 `runCheck` and `saveState`, and holds the mutation lock for the whole build.
 
 - Preconditions, checked before any transition: plan `approved`; every task is
@@ -146,6 +146,38 @@ signal. The CLI builds the ports from `src/infrastructure/git/repository.ts`,
   repository. Ignored files are invisible to `git status`, except Flow's own plan
   and config, which are rehashed. Manual checks are not evaluated during build.
 
-M2 implements bounded CLI adapters, parsers and normalization. M3 will add workflow,
+## Roles, skills, discovery and context (M3 slice 5)
+
+- Assets ship in the repository: `agents/shared.md` (the one shared policy),
+  `agents/<role>.md` for the five roles and `skills/<name>/SKILL.md` for the seven
+  skills (Agent Skills frontmatter: `name`, `description`). They name no provider,
+  model or tool. `src/infrastructure/assets/load.ts` resolves them from
+  `import.meta.url`, so `src/` and `dist/` load the same files; names are
+  validated and each file is capped at 64 KiB.
+- Discovery (`src/infrastructure/discovery/scan.ts`) lists tracked and
+  non-ignored files with `git ls-files -co --exclude-standard -z` (so ignored trees
+  such as `node_modules` and Flow's own `.flow/` are skipped), caps the list at
+  20 000 paths (`truncated`), and `classify` (pure) groups manifests into modules
+  per directory and ecosystem, plus CI and instruction files. It never infers a
+  framework or a command. The profile is cached at `.flow/cache/discovery.json`
+  under a SHA-256 key over the classified paths and their contents (each read
+  with a 256 KiB cap through `confinedPath`); the cache is disposable.
+- `composeContext` (`src/core/context/compose.ts`, pure, deterministic) builds the
+  prompt in a fixed order: policy, role, skill, task contract, output rules
+  (required, never cut), then dependencies, project profile, project
+  instructions and readFirst excerpts (optional). Optional text is redacted
+  (`redact`: private key blocks, cloud and chat tokens, bearer tokens, secret
+  assignments) and fenced so it cannot close its own block, then dropped whole,
+  largest first, in the order excerpts, instructions, dependencies, profile until
+  the estimate fits `targetContextTokens`. Required sections alone may exceed the
+  target (`overBudget`). Tokens are estimated as characters / 4: an estimate, not
+  a provider count. Repository text is passed as untrusted data, never as policy.
+- Excerpts are read through `confinedPath` with a 32 KiB cap; protected,
+  binary, missing and linked paths are skipped. Instruction files come from the
+  profile's fixed list even though they are write-protected.
+- `flow discover` and `flow context <plan> <task>` show the profile and a task's
+  composed build prompt. Neither calls a model; only the discovery cache is written.
+
+M2 implements bounded CLI adapters, parsers and normalization. M3 adds workflow,
 context, discovery and resume. M4 will add worktree/integration safety; neither
 future milestone is stubbed here. See [adapter compatibility](provider-compatibility.md).

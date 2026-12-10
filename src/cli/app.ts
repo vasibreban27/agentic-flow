@@ -9,7 +9,9 @@ import { runBuild } from '../core/workflow/build.js';
 import { runCheck } from '../infrastructure/checks/run-check.js';
 import { saveState } from '../infrastructure/filesystem/journal.js';
 import { JsonStore } from '../infrastructure/filesystem/json-store.js';
+import { discover } from '../infrastructure/discovery/scan.js';
 import * as repository from '../infrastructure/git/repository.js';
+import { composeBuildContext } from './context.js';
 import { doctor } from './doctor.js';
 import { headCommit, repositoryRoot } from './git.js';
 import { z } from 'zod';
@@ -22,10 +24,13 @@ const help = `Agentic Flow M0-M3 foundation
   flow status <plan-id>
   flow attest <plan-id> <check-id> [--task <task-id>] --confirm
   flow build <plan-id> --provider fake
+  flow discover
+  flow context <plan-id> <task-id>
 
 Fake planning demonstrates validation and approval; it does not implement the goal.
 Attest records that a person completed every item of a manual check's checklist.
 Build runs approved tasks one at a time and commits each verified task from Flow.
+Discover and context show the project profile and a task's composed prompt; no model is called.
 The fake provider refuses workspace-write access, so a CLI build blocks on the first
 task until real providers arrive; verify, resume and real providers are not available yet.`;
 
@@ -39,8 +44,8 @@ export async function runCli(args: readonly string[], cwd: string): Promise<unkn
     if (rest.length) throw new Error('doctor takes no arguments');
     return doctor(cwd);
   }
-  if (!['init', 'plan', 'approve', 'status', 'attest', 'build'].includes(command)) throw new Error(`Unknown or unavailable command: ${command}`);
-  if (command === 'init' && rest.length) throw new Error('init takes no arguments');
+  if (!['init', 'plan', 'approve', 'status', 'attest', 'build', 'discover', 'context'].includes(command)) throw new Error(`Unknown or unavailable command: ${command}`);
+  if ((command === 'init' || command === 'discover') && rest.length) throw new Error(`${command} takes no arguments`);
   let id: string | undefined;
   let goal: string | undefined;
   let checkId: string | undefined;
@@ -62,6 +67,10 @@ export async function runCli(args: readonly string[], cwd: string): Promise<unkn
     if (!confirmed) {
       throw new Error('Attestation requires --confirm: it records that a person completed every checklist item');
     }
+  } else if (command === 'context') {
+    if (rest.length !== 2) throw new Error('Usage: flow context <plan-id> <task-id>');
+    id = idSchema.parse(rest[0]);
+    taskId = idSchema.parse(rest[1]);
   } else if (command === 'build') {
     if (rest.length !== 3 || rest[1] !== '--provider' || rest[2] !== 'fake') {
       throw new Error('Usage: flow build <plan-id> --provider fake');
@@ -73,7 +82,7 @@ export async function runCli(args: readonly string[], cwd: string): Promise<unkn
     }
     goal = rest[0];
     id = idSchema.parse(rest[4]);
-  } else if (command !== 'init') {
+  } else if (command !== 'init' && command !== 'discover') {
     if (rest.length !== 1) throw new Error(`Usage: flow ${command} <plan-id>`);
     id = idSchema.parse(rest[0]);
   }
@@ -88,6 +97,11 @@ export async function runCli(args: readonly string[], cwd: string): Promise<unkn
     await store.write('config.json', config);
     return { initialized: true, defaultProvider: 'fake', checks: Object.keys(config.checks), mcpServers: [] };
   });
+  if (command === 'discover') {
+    // Writes only the disposable discovery cache, inside an initialized .flow.
+    if (!await store.exists('config.json')) throw new Error('Flow is not initialized; run flow init first');
+    return store.locked(() => discover(root, store));
+  }
   if (id === undefined) throw new Error('Missing plan id');
   const planId = id;
   const abort = new AbortController();
@@ -106,6 +120,13 @@ export async function runCli(args: readonly string[], cwd: string): Promise<unkn
     return state;
   }
   return store.locked(async () => {
+    if (command === 'context') {
+      // A preview for a person: no model call, no state change; only the discovery cache may be written.
+      const { config, plan, state } = await load();
+      const task = plan.tasks.find(item => item.id === taskId);
+      if (task === undefined) throw new Error(`Unknown task: ${taskId ?? ''}`);
+      return composeBuildContext(root, store, plan, config, task, state);
+    }
     const head = await headCommit(root);
     if (command === 'build') {
       const { config, plan, state } = await load();
@@ -128,6 +149,7 @@ export async function runCli(args: readonly string[], cwd: string): Promise<unkn
           configHash: await stored('config.json', input => configSchema.parse(input)),
         }),
         isConfined: async file => { try { await confinedPath(root, file); return true; } catch { return false; } },
+        compose: async (task, current) => (await composeBuildContext(root, store, plan, config, task, current)).prompt,
         save: next => saveState(store, planId, next), now: () => new Date().toISOString(), signal: abort.signal,
       });
       return { status: final.status, tasks: final.tasks, stop: final.stop };

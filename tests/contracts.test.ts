@@ -3,7 +3,7 @@ import { readFile, symlink } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import type { Config } from '../src/core/contracts/schemas.js';
-import { attestationSchema, configSchema, evidenceRecordSchema, executionResultSchema, journalEventSchema, parseState, planSchema, schemas, stateSchema, taskReportSchema, usageSchema } from '../src/core/contracts/schemas.js';
+import { attestationSchema, configSchema, evidenceRecordSchema, executionResultSchema, journalEventSchema, parseState, planSchema, projectProfileSchema, schemas, stateSchema, taskReportSchema, usageSchema } from '../src/core/contracts/schemas.js';
 import { validateConfig, validatePlan } from '../src/core/policy/validate.js';
 import { approve, assertBinding, draftState, hash } from '../src/core/state/approval.js';
 import { defaultConfig, samplePlan, tempRoot } from './helpers.js';
@@ -192,6 +192,17 @@ describe('state v2', () => {
     expect(schemas).toHaveProperty('journal-event', journalEventSchema);
     expect(schemas).toHaveProperty('evidence-record', evidenceRecordSchema);
     expect(schemas).toHaveProperty('attestation', attestationSchema);
+  });
+  it('validates project profiles strictly and exports them', () => {
+    const profile = {
+      schemaVersion: 1, key: 'c'.repeat(64), truncated: false, fileCount: 2,
+      modules: [{ path: '.', ecosystem: 'node', manifests: ['package.json'] }], ci: [], instructions: ['AGENTS.md'],
+    };
+    expect(projectProfileSchema.parse(profile)).toEqual(profile);
+    expect(() => projectProfileSchema.parse({ ...profile, extra: true })).toThrow();
+    expect(() => projectProfileSchema.parse({ ...profile, key: 'short' })).toThrow();
+    expect(() => projectProfileSchema.parse({ ...profile, fileCount: -1 })).toThrow();
+    expect(schemas).toHaveProperty('project-profile', projectProfileSchema);
   });
   it('validates evidence and attestation records strictly', () => {
     expect(evidenceRecordSchema.parse(record)).toEqual(record);

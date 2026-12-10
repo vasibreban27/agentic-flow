@@ -1,0 +1,97 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "properties": {
+    "schemaVersion": {
+      "type": "number",
+      "const": 1
+    },
+    "key": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "truncated": {
+      "type": "boolean"
+    },
+    "fileCount": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "modules": {
+      "maxItems": 256,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "ecosystem": {
+            "type": "string",
+            "enum": [
+              "node",
+              "jvm",
+              "python",
+              "go",
+              "rust",
+              "dotnet",
+              "php",
+              "cmake",
+              "ruby",
+              "elixir",
+              "swift",
+              "dart"
+            ]
+          },
+          "manifests": {
+            "minItems": 1,
+            "maxItems": 64,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024
+            }
+          }
+        },
+        "required": [
+          "path",
+          "ecosystem",
+          "manifests"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "ci": {
+      "maxItems": 256,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 1024
+      }
+    },
+    "instructions": {
+      "maxItems": 256,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 1024
+      }
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "key",
+    "truncated",
+    "fileCount",
+    "modules",
+    "ci",
+    "instructions"
+  ],
+  "additionalProperties": false
+}
