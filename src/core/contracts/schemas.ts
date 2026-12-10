@@ -136,11 +136,31 @@ export const attestationSchema = z.strictObject({
   checkId: idSchema, taskId: idSchema.nullable(), items: z.array(text).min(1).max(32),
   planHash: hashSchema, commit: commitSchema, attestedAt: z.iso.datetime(),
 });
+export const stopReasonSchema = z.enum(['scope', 'decision', 'blocked', 'limit']);
+export type StopReason = z.infer<typeof stopReasonSchema>;
+export const planStatusSchema = z.enum(['draft', 'approved', 'running', 'built', 'verifying', 'verified', 'blocked', 'complete']);
+export const taskProgressSchema = z.strictObject({
+  id: idSchema, status: z.enum(['pending', 'running', 'built', 'verified', 'blocked']),
+  attempts: z.number().int().min(0).max(2), commit: commitSchema.nullable(),
+});
+export type TaskProgress = z.infer<typeof taskProgressSchema>;
+export const journalEventSchema = z.strictObject({
+  seq: count, at: z.iso.datetime(),
+  event: z.enum(['draft', 'approve', 'start-run', 'resume-run', 'start-task', 'task-built', 'task-verified',
+    'block', 'finish-build', 'start-verify', 'verify-passed', 'complete', 'reconcile']),
+  from: planStatusSchema.nullable(), to: planStatusSchema, taskId: idSchema.nullable(),
+  stop: stopReasonSchema.nullable(), head: commitSchema,
+});
+export type JournalEvent = z.infer<typeof journalEventSchema>;
 export const stateSchema = z.strictObject({
   schemaVersion: z.literal(2), planId: idSchema, planHash: hashSchema,
   configHash: hashSchema, baseCommit: commitSchema,
-  status: z.enum(['draft', 'approved', 'running', 'built', 'verifying', 'verified', 'blocked', 'complete']),
+  status: planStatusSchema,
   approval: approvalSchema.nullable(),
+  seq: count, expectedHead: commitSchema,
+  stop: z.strictObject({ reason: stopReasonSchema, taskId: idSchema.nullable(), detail: text }).nullable(),
+  tasks: z.array(taskProgressSchema).max(256),
+  lastEvent: journalEventSchema,
   evidence: z.array(evidenceRecordSchema).max(1024),
   attestations: z.array(attestationSchema).max(256),
 });
@@ -154,6 +174,6 @@ export function parseState(input: unknown): State {
 export const schemas = {
   config: configSchema, plan: planSchema, task: taskSchema, usage: usageSchema,
   'task-report': taskReportSchema, 'review-report': reviewReportSchema,
-  approval: approvalSchema, state: stateSchema,
+  approval: approvalSchema, state: stateSchema, 'journal-event': journalEventSchema,
   'evidence-record': evidenceRecordSchema, attestation: attestationSchema, 'execution-result': executionResultSchema,
 };

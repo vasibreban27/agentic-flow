@@ -3,7 +3,7 @@ import { readFile, symlink } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import type { Config } from '../src/core/contracts/schemas.js';
-import { attestationSchema, configSchema, evidenceRecordSchema, executionResultSchema, parseState, planSchema, schemas, stateSchema, taskReportSchema, usageSchema } from '../src/core/contracts/schemas.js';
+import { attestationSchema, configSchema, evidenceRecordSchema, executionResultSchema, journalEventSchema, parseState, planSchema, schemas, stateSchema, taskReportSchema, usageSchema } from '../src/core/contracts/schemas.js';
 import { validateConfig, validatePlan } from '../src/core/policy/validate.js';
 import { approve, assertBinding, draftState, hash } from '../src/core/state/approval.js';
 import { defaultConfig, samplePlan, tempRoot } from './helpers.js';
@@ -159,8 +159,8 @@ describe('version 1 records', () => {
     await expect(validatePlan({ ...samplePlan(), schemaVersion: 1 }, defaultConfig(), root)).rejects.toThrow('new plan id');
   });
   it('fails closed for state', () => {
-    expect(() => parseState({ ...draftState(samplePlan(), defaultConfig()), schemaVersion: 1 })).toThrow('schema version 1');
-    expect(parseState(draftState(samplePlan(), defaultConfig())).status).toBe('draft');
+    expect(() => parseState({ ...draftState(samplePlan(), defaultConfig(), '2026-12-09T00:00:00.000Z'), schemaVersion: 1 })).toThrow('schema version 1');
+    expect(parseState(draftState(samplePlan(), defaultConfig(), '2026-12-09T00:00:00.000Z')).status).toBe('draft');
   });
 });
 
@@ -170,8 +170,13 @@ describe('state v2', () => {
   const attestation = { checkId: 'human-review', taskId: null, items: ['ok'], planHash: 'b'.repeat(64),
     commit: 'a'.repeat(40), attestedAt: '2026-12-09T00:00:00.000Z' };
   it('drafts start with empty arrays and the schema map exports the new records', () => {
-    const state = draftState(samplePlan(), defaultConfig());
-    expect(state).toMatchObject({ schemaVersion: 2, evidence: [], attestations: [], approval: null });
+    const state = draftState(samplePlan(), defaultConfig(), '2026-12-09T00:00:00.000Z');
+    expect(state).toMatchObject({
+      schemaVersion: 2, evidence: [], attestations: [], approval: null, seq: 0, expectedHead: 'a'.repeat(40), stop: null,
+      tasks: [{ id: 'T1', status: 'pending', attempts: 0, commit: null }],
+      lastEvent: { seq: 0, event: 'draft', from: null, to: 'draft', taskId: null, stop: null },
+    });
+    expect(schemas).toHaveProperty('journal-event', journalEventSchema);
     expect(schemas).toHaveProperty('evidence-record', evidenceRecordSchema);
     expect(schemas).toHaveProperty('attestation', attestationSchema);
   });
@@ -185,14 +190,14 @@ describe('state v2', () => {
     for (const bad of [{ ...attestation, items: [] }, { ...attestation, items: Array(33).fill('x') }, { ...attestation, extra: 1 }]) {
       expect(() => attestationSchema.parse(bad)).toThrow();
     }
-    const draft = draftState(samplePlan(), defaultConfig());
+    const draft = draftState(samplePlan(), defaultConfig(), '2026-12-09T00:00:00.000Z');
     expect(() => stateSchema.parse({ ...draft, evidence: Array(1025).fill(record) })).toThrow();
     expect(() => stateSchema.parse({ ...draft, attestations: Array(257).fill(attestation) })).toThrow();
   });
   it.each(['approved', 'running', 'built', 'verifying', 'verified', 'blocked', 'complete'] as const)('requires a valid approval for %s', status => {
     const plan = samplePlan();
     const config = defaultConfig();
-    const draft = draftState(plan, config);
+    const draft = draftState(plan, config, '2026-12-09T00:00:00.000Z');
     const approved = approve(draft, plan, config, plan.baseCommit, '2026-12-09T00:00:00Z');
     expect(() => assertBinding({ ...approved, status }, plan, config, plan.baseCommit)).not.toThrow();
     expect(() => assertBinding({ ...approved, status, approval: null }, plan, config, plan.baseCommit)).toThrow();
@@ -200,11 +205,37 @@ describe('state v2', () => {
   });
 });
 
+describe('journal event and task progress', () => {
+  const event = { seq: 0, at: '2026-12-09T00:00:00.000Z', event: 'draft', from: null, to: 'draft',
+    taskId: null, stop: null, head: 'a'.repeat(40) };
+  it('validates strictly', () => {
+    expect(journalEventSchema.parse(event)).toEqual(event);
+    for (const bad of [{ ...event, seq: -1 }, { ...event, event: 'nope' }, { ...event, extra: 1 }, { ...event, at: 'x' },
+      { ...event, stop: 'oops' }, { ...event, head: 'abc' }]) {
+      expect(() => journalEventSchema.parse(bad)).toThrow();
+    }
+    const draft = draftState(samplePlan(), defaultConfig(), '2026-12-09T00:00:00.000Z');
+    expect(() => stateSchema.parse({ ...draft, tasks: [{ id: 'T1', status: 'pending', attempts: 3, commit: null }] })).toThrow();
+    expect(() => stateSchema.parse({ ...draft, tasks: Array(257).fill(draft.tasks[0]) })).toThrow();
+    expect(() => stateSchema.parse({ ...draft, stop: { reason: 'crash', taskId: null, detail: 'x' } })).toThrow();
+  });
+  it('approve bumps seq and records an approve event; HEAD rule depends on status', () => {
+    const plan = samplePlan();
+    const config = defaultConfig();
+    const approved = approve(draftState(plan, config, '2026-12-09T00:00:00.000Z'), plan, config, plan.baseCommit, '2026-12-09T00:00:01.000Z');
+    expect(approved).toMatchObject({ seq: 1, lastEvent: { seq: 1, event: 'approve', from: 'draft', to: 'approved' } });
+    const moved = { ...approved, status: 'running' as const, expectedHead: 'b'.repeat(40) };
+    expect(() => assertBinding(moved, plan, config, plan.baseCommit)).toThrow('run reconciliation');
+    expect(() => assertBinding(moved, plan, config, 'b'.repeat(40))).not.toThrow();
+    expect(() => assertBinding(approved, plan, config, 'b'.repeat(40))).toThrow('HEAD changed');
+  });
+});
+
 describe('approval integrity', () => {
   it('round trips draft to approved and refuses repeated transition', () => {
     const plan = samplePlan();
     const config = defaultConfig();
-    const draft = draftState(plan, config);
+    const draft = draftState(plan, config, '2026-12-09T00:00:00.000Z');
     const approved = approve(draft, plan, config, plan.baseCommit, '2026-11-29T00:00:00.000Z');
     expect(approved.status).toBe('approved');
     expect(() => assertBinding(approved, plan, config, plan.baseCommit)).not.toThrow();
@@ -213,7 +244,7 @@ describe('approval integrity', () => {
   it('binds content, config and HEAD and detects altered approval records', () => {
     const plan = samplePlan();
     const config = defaultConfig();
-    const draft = draftState(plan, config);
+    const draft = draftState(plan, config, '2026-12-09T00:00:00.000Z');
     const head = plan.baseCommit;
     expect(() => assertBinding(draft, { ...plan, goal: 'Altered' }, config, head)).toThrow('planHash');
     expect(() => assertBinding(draft, plan, { ...config, defaultProvider: 'other' }, head)).toThrow('configHash');
