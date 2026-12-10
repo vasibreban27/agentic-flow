@@ -52,6 +52,16 @@ completed every item of a manual check's checklist. It needs an approved plan an
 commit invalidates it. No CLI command runs process checks yet; the library function
 that does is used by later workflow slices.
 
+`flow build <plan-id> --provider fake` runs an approved plan's `implement`, `docs` and
+`experiment` tasks one at a time. It refuses an unapproved or changed plan, a dirty
+tree, a detached HEAD, a protected branch (`branches.protected` in the config) and a
+HEAD that is not the plan base. After each task Flow compares Git's view of the
+working tree with the task's `owns`, runs the task's process checks, and only then
+stages exactly the changed paths and commits them with `Flow-Plan` and `Flow-Task`
+trailers. Current limitation: the fake provider refuses `workspace-write` access, so
+a CLI build blocks on the first task until real providers are wired in; the engine
+itself is exercised by tests with inline adapters.
+
 Plan IDs are unique; rerunning with the same ID fails. Approval binds the validated
 plan, complete configuration and current base commit. Changes invalidate status
 and approval: create a new draft with a new ID after review. This is a local

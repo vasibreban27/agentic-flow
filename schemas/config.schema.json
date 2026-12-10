@@ -246,6 +246,24 @@
         "enabledServers"
       ],
       "additionalProperties": false
+    },
+    "branches": {
+      "type": "object",
+      "properties": {
+        "protected": {
+          "minItems": 1,
+          "maxItems": 32,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._/-]{1,255}$"
+          }
+        }
+      },
+      "required": [
+        "protected"
+      ],
+      "additionalProperties": false
     }
   },
   "required": [
@@ -254,7 +272,8 @@
     "routing",
     "execution",
     "checks",
-    "mcp"
+    "mcp",
+    "branches"
   ],
   "additionalProperties": false
 }

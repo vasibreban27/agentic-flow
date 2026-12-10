@@ -35,6 +35,14 @@ export async function git(root: string, args: string[]): Promise<string> {
   if (result.exitCode !== 0 || result.reason !== 'exit') throw new Error(`Fixture git failed: ${result.stderr}`);
   return result.stdout.trim();
 }
+// Repository-local identity, signing and hooks so tests never depend on the user's Git setup.
+export async function localGitConfig(root: string): Promise<void> {
+  const hooks = await mkdtemp(path.join(await tempRoot(), 'hooks-'));
+  await git(root, ['config', 'user.name', 'Flow Fixture']);
+  await git(root, ['config', 'user.email', 'fixture@example.invalid']);
+  await git(root, ['config', 'commit.gpgsign', 'false']);
+  await git(root, ['config', 'core.hooksPath', hooks.replaceAll('\\', '/')]);
+}
 export async function fixtureRepo(): Promise<string> {
   const root = await tempRoot();
   await git(root, ['init', '--initial-branch=fixture']);
@@ -42,5 +50,6 @@ export async function fixtureRepo(): Promise<string> {
   await git(root, ['add', 'README.md']);
   await git(root, ['-c', 'user.name=Flow Fixture', '-c', 'user.email=fixture@example.invalid',
     '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', 'commit', '-m', 'fixture']);
+  await localGitConfig(root);
   return root;
 }

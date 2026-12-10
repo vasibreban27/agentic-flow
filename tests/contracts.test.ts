@@ -15,6 +15,19 @@ describe('strict versioned contracts', () => {
     expect(usageSchema.parse({ inputTokens: null, outputTokens: null, cachedInputTokens: null,
       reasoningTokens: null, estimatedCostUsd: null }).inputTokens).toBeNull();
   });
+  it('requires a bounded list of safe protected branch names', () => {
+    expect(defaultConfig().branches.protected).toEqual(['main', 'master', 'develop', 'development', 'staging', 'production']);
+    const withBranches = (list: unknown) => ({ ...defaultConfig(), branches: { protected: list } });
+    expect(configSchema.parse(withBranches(['release/1.x', 'a_b.c-d'])).branches.protected).toHaveLength(2);
+    const without: Record<string, unknown> = { ...defaultConfig() };
+    delete without.branches;
+    expect(() => configSchema.parse(without)).toThrow();
+    expect(() => configSchema.parse({ ...defaultConfig(), branches: { protected: ['main'], extra: 1 } })).toThrow();
+    for (const bad of [[], Array.from({ length: 33 }, (_, index) => `b${index}`), ['-main'], ['/main'], ['a..b'],
+      ['has space'], [''], ['x'.repeat(256)], ['semi;colon'], [7]]) {
+      expect(() => configSchema.parse(withBranches(bad)), JSON.stringify(bad)).toThrow();
+    }
+  });
   it.each([
     { ...samplePlan(), schemaVersion: 1 }, { ...samplePlan(), unexpected: true },
     { ...samplePlan(), tasks: [{ ...samplePlan().tasks[0], kind: 'debug' }] },

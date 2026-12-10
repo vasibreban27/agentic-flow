@@ -1,0 +1,90 @@
+import os from 'node:os';
+import { commitSchema, idSchema } from '../../core/contracts/schemas.js';
+import { runProcess } from '../process/runner.js';
+
+const literal = { GIT_LITERAL_PATHSPECS: '1' } as const;
+
+async function git(
+  root: string, args: readonly string[],
+  options: { env?: Record<string, string>; timeoutMs?: number; maxOutputBytes?: number } = {},
+): Promise<string> {
+  const result = await runProcess({
+    executable: 'git', args, cwd: root, timeoutMs: options.timeoutMs ?? 30_000,
+    maxOutputBytes: options.maxOutputBytes ?? 4 * 1024 * 1024, env: options.env ?? {},
+  });
+  if (result.reason !== 'exit' || result.exitCode !== 0) {
+    const detail = result.stderr.trim().slice(-1024);
+    throw new Error(`git ${args[0] ?? ''} failed (${result.reason}${result.exitCode === null ? '' : ` ${result.exitCode}`})${detail ? `: ${detail}` : ''}`);
+  }
+  return result.stdout;
+}
+
+export async function head(root: string): Promise<string> {
+  return commitSchema.parse((await git(root, ['rev-parse', '--verify', 'HEAD'])).trim());
+}
+
+// Detached HEAD yields null.
+export async function branch(root: string): Promise<string | null> {
+  const result = await runProcess({
+    executable: 'git', args: ['symbolic-ref', '--quiet', '--short', 'HEAD'], cwd: root, timeoutMs: 10_000,
+    maxOutputBytes: 65536,
+  });
+  if (result.reason !== 'exit') throw new Error(`git symbolic-ref failed (${result.reason})`);
+  if (result.exitCode !== 0) return null;
+  const name = result.stdout.trim();
+  return name === '' ? null : name;
+}
+
+// Modified, staged, deleted and untracked files; both sides of a rename or copy.
+export async function changes(root: string): Promise<string[]> {
+  const output = await git(root, ['status', '--porcelain=v1', '-z', '--untracked-files=all'], { env: literal });
+  const tokens = output.split('\0');
+  const found = new Set<string>();
+  for (let index = 0; index < tokens.length; index += 1) {
+    const entry = tokens[index] ?? '';
+    if (entry === '') continue;
+    const code = entry.slice(0, 2);
+    const file = entry.slice(3);
+    if (file !== '') found.add(file);
+    if (/[RC]/.test(code)) {
+      index += 1;
+      const origin = tokens[index] ?? '';
+      if (origin !== '') found.add(origin);
+    }
+  }
+  return [...found].sort();
+}
+
+export async function commit(root: string, paths: readonly string[], message: string): Promise<string> {
+  if (paths.length === 0) throw new Error('Nothing to commit');
+  await git(root, ['add', '-A', '--', ...paths], { env: literal });
+  // No --no-verify: repository hooks and signing configuration apply.
+  await git(root, ['commit', '-m', message], { env: { ...literal, HOME: os.homedir() } });
+  return head(root);
+}
+
+export interface Observation {
+  head: string;
+  parent: string | null;
+  trailer: { planId: string; taskId: string } | null;
+}
+
+export async function observe(root: string): Promise<Observation> {
+  const output = await git(root, ['show', '-s', '--format=%H%x00%P%x00%B', 'HEAD'], { maxOutputBytes: 262144 });
+  const [rawHead = '', rawParents = '', ...body] = output.split('\0');
+  const parents = rawParents.trim() === '' ? [] : rawParents.trim().split(/\s+/);
+  let planId: string | undefined;
+  let taskId: string | undefined;
+  for (const line of body.join('\0').split('\n')) {
+    const text = line.replace(/\r$/, '');
+    const plan = /^Flow-Plan: (\S+)$/.exec(text)?.[1];
+    const task = /^Flow-Task: (\S+)$/.exec(text)?.[1];
+    if (plan !== undefined && planId === undefined && idSchema.safeParse(plan).success) planId = plan;
+    if (task !== undefined && taskId === undefined && idSchema.safeParse(task).success) taskId = task;
+  }
+  return {
+    head: commitSchema.parse(rawHead.trim()),
+    parent: parents.length === 1 ? commitSchema.parse(parents[0]) : null,
+    trailer: planId !== undefined && taskId !== undefined ? { planId, taskId } : null,
+  };
+}

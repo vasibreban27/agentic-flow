@@ -114,6 +114,38 @@ is not guaranteed. Interrupted temporary files never become authoritative state.
 - `doctor` records installation/version and advertised help flags. It never claims
   auth, sandbox, hooks or MCP isolation based on help text. It launches no model.
 
+## Sequential build (M3 slice 4)
+
+`runBuild` (`src/core/workflow/build.ts`) is core code over injected ports: Git
+(`head`, `branch`, `changes`, `commit`), the provider adapter, `runCheck`, `bindings`
+(rehash of the stored plan and config), `isConfined`, `save`, `now` and an abort
+signal. The CLI builds the ports from `src/infrastructure/git/repository.ts`,
+`runCheck` and `saveState`, and holds the mutation lock for the whole build.
+
+- Preconditions, checked before any transition: plan `approved`; every task is
+  `implement`, `docs` or `experiment`; the branch is not detached and not in
+  `branches.protected`; the working tree is clean; HEAD equals the plan base.
+- Tasks run one at a time in `nextTask` order through `executeValidated` with
+  `workspace-write` access. Every state change uses the slice 3 transitions and
+  `saveState`; process-check evidence is appended and saved without a transition.
+- The worker's report is never trusted for changes. After each task Flow compares
+  `git status` (tracked, staged, deleted, renamed, untracked, both sides of a rename)
+  with `owns`: a path must equal an owned path or lie under an owned directory
+  (exact case), pass `assertUnprotected` and be confined (no symlinks). A worker
+  commit, a branch switch or a changed Flow plan or config is also a `scope` stop.
+  Nothing is staged, reverted or deleted on a stop.
+- Checks are project code, so Flow rescans after they run with the same rules: a
+  check that writes an unowned file (a metric file, build output) is a `scope` stop;
+  ignore such outputs in Git or own them. An owned file a check rewrites is committed.
+- Only when every process check passes does Flow `git add -A` exactly the changed
+  paths and commit with `flow(<plan>/<task>): <title>` and `Flow-Plan` / `Flow-Task`
+  trailers. Repository hooks and signing configuration apply. If the process stops
+  between the commit and the state save, `observe` plus `reconcile` mark the task
+  verified from those trailers.
+- Not protected yet: writes outside Git's view and side effects outside the
+  repository. Ignored files are invisible to `git status`, except Flow's own plan
+  and config, which are rehashed. Manual checks are not evaluated during build.
+
 M2 implements bounded CLI adapters, parsers and normalization. M3 will add workflow,
 context, discovery and resume. M4 will add worktree/integration safety; neither
 future milestone is stubbed here. See [adapter compatibility](provider-compatibility.md).
