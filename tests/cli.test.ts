@@ -79,7 +79,44 @@ describe('M1 CLI in disposable repositories', { timeout: 60_000 }, () => {
     for (const args of [['build', 'demo'], ['init', '--force'], ['approve', '../escape'], ['doctor', '--fix'], ['status']]) {
       await expect(runCli(args, root)).rejects.toThrow();
     }
-    expect(await runCli(['--help'], root)).toContain('M0/M1');
+    expect(await runCli(['--help'], root)).toContain('flow attest');
+  });
+  it('records manual attestations bound to plan hash and HEAD', async () => {
+    const root = await fixtureRepo();
+    await runCli(['init'], root);
+    await runCli(['plan', 'Demo', '--provider', 'fake', '--id', 'demo'], root);
+    await expect(runCli(['attest', 'demo', 'human-review', '--confirm'], root)).rejects.toThrow('approve the plan first');
+    await runCli(['approve', 'demo'], root);
+    await expect(runCli(['attest', 'demo', 'human-review'], root)).rejects.toThrow('requires --confirm');
+    await expect(runCli(['attest', 'demo', 'human-review', '--task', 'T1'], root)).rejects.toThrow('requires --confirm');
+    await expect(runCli(['attest', 'demo', 'human-review', '--confirm', '--bogus'], root)).rejects.toThrow('Usage');
+    await expect(runCli(['attest', 'demo', 'human-review', '--task', 'T9', '--confirm'], root)).rejects.toThrow('Unknown task');
+    await expect(runCli(['attest', 'demo', 'missing', '--confirm'], root)).rejects.toThrow('Unknown check');
+    const head = await git(root, ['rev-parse', 'HEAD']);
+    const result = await runCli(['attest', 'demo', 'human-review', '--confirm'], root) as {
+      attestation: Record<string, unknown>; status: string;
+    };
+    expect(result.status).toBe('approved');
+    const stored = await new JsonStore(root).read('state/demo.json') as { planHash: string; attestations: unknown[] };
+    expect(stored.attestations).toHaveLength(1);
+    expect(stored.attestations[0]).toMatchObject({
+      checkId: 'human-review', taskId: null, commit: head, planHash: stored.planHash,
+    });
+    expect(result.attestation).toEqual(stored.attestations[0]);
+    await expect(runCli(['attest', 'demo', 'human-review', '--confirm'], root)).rejects.toThrow('already');
+    await runCli(['attest', 'demo', 'human-review', '--task', 'T1', '--confirm'], root);
+    expect(await runCli(['status', 'demo'], root)).toHaveProperty('attestations.length', 2);
+  });
+  it('refuses to attest a non-manual check', async () => {
+    const root = await fixtureRepo();
+    await runCli(['init'], root);
+    const store = new JsonStore(root);
+    await store.write('config.json', { ...defaultConfig(), checks: { ...defaultConfig().checks, unit: {
+      executable: 'node', args: [], cwd: '.', timeoutSeconds: 1, evidence: { type: 'exit-code' },
+    } } });
+    await runCli(['plan', 'Demo', '--provider', 'fake', '--id', 'demo'], root);
+    await runCli(['approve', 'demo'], root);
+    await expect(runCli(['attest', 'demo', 'unit', '--confirm'], root)).rejects.toThrow('manual');
   });
 });
 it('doctor reports advertised flags without claiming verified capabilities', async () => {

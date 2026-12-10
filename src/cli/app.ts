@@ -3,20 +3,23 @@ import { defaultConfig, idSchema, parseState, planSchema } from '../core/contrac
 import { executeValidated } from '../core/contracts/execute.js';
 import { validateConfig, validatePlan } from '../core/policy/validate.js';
 import { approve, assertBinding, draftState } from '../core/state/approval.js';
+import { attest } from '../core/state/evidence.js';
 import { JsonStore } from '../infrastructure/filesystem/json-store.js';
 import { doctor } from './doctor.js';
 import { headCommit, repositoryRoot } from './git.js';
 import { z } from 'zod';
 
-const help = `Agentic Flow M0/M1 foundation
+const help = `Agentic Flow M0-M3 foundation
   flow doctor
   flow init
   flow plan <goal> --provider fake --id <plan-id>
   flow approve <plan-id>
   flow status <plan-id>
+  flow attest <plan-id> <check-id> [--task <task-id>] --confirm
 
 Fake planning demonstrates validation and approval; it does not implement the goal.
-Build, verify, resume and real providers are not available in this milestone.`;
+Attest records that a person completed every item of a manual check's checklist.
+Build, verify, resume and real providers are not available yet.`;
 
 export async function runCli(args: readonly string[], cwd: string): Promise<unknown> {
   const [command, ...rest] = args;
@@ -28,11 +31,30 @@ export async function runCli(args: readonly string[], cwd: string): Promise<unkn
     if (rest.length) throw new Error('doctor takes no arguments');
     return doctor(cwd);
   }
-  if (!['init', 'plan', 'approve', 'status'].includes(command)) throw new Error(`Unknown or unavailable command: ${command}`);
+  if (!['init', 'plan', 'approve', 'status', 'attest'].includes(command)) throw new Error(`Unknown or unavailable command: ${command}`);
   if (command === 'init' && rest.length) throw new Error('init takes no arguments');
   let id: string | undefined;
   let goal: string | undefined;
-  if (command === 'plan') {
+  let checkId: string | undefined;
+  let taskId: string | null = null;
+  if (command === 'attest') {
+    const usage = 'Usage: flow attest <plan-id> <check-id> [--task <task-id>] --confirm';
+    const [planArg, checkArg, ...options] = rest;
+    if (planArg === undefined || checkArg === undefined) throw new Error(usage);
+    let confirmed = false;
+    for (let index = 0; index < options.length; index += 1) {
+      if (options[index] === '--confirm' && !confirmed) confirmed = true;
+      else if (options[index] === '--task' && taskId === null && options[index + 1] !== undefined) {
+        index += 1;
+        taskId = idSchema.parse(options[index]);
+      } else throw new Error(usage);
+    }
+    id = idSchema.parse(planArg);
+    checkId = idSchema.parse(checkArg);
+    if (!confirmed) {
+      throw new Error('Attestation requires --confirm: it records that a person completed every checklist item');
+    }
+  } else if (command === 'plan') {
     if (rest.length !== 5 || rest[1] !== '--provider' || rest[2] !== 'fake' || rest[3] !== '--id') {
       throw new Error('Usage: flow plan <goal> --provider fake --id <plan-id>');
     }
@@ -76,6 +98,14 @@ export async function runCli(args: readonly string[], cwd: string): Promise<unkn
       const approved = approve(state, plan, config, head, new Date().toISOString());
       await store.write(`state/${planId}.json`, approved);
       return approved;
+    }
+    if (command === 'attest') {
+      if (checkId === undefined) throw new Error('Missing check id');
+      const { config, plan, state } = await load();
+      assertBinding(state, plan, config, head);
+      const next = attest(state, plan, config, checkId, taskId, head, new Date().toISOString());
+      await store.write(`state/${planId}.json`, next);
+      return { attestation: next.attestations.at(-1), status: next.status };
     }
     const config = await validateConfig(await store.read('config.json'), root);
     if (await store.exists(`plans/${planId}.json`) || await store.exists(`state/${planId}.json`)) {

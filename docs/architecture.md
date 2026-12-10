@@ -27,8 +27,20 @@ Plans use repository-relative forward-slash paths, complete Git commit IDs,
 dependency/check identifiers, owned paths, acceptance criteria and optional-in-
 meaning structured decisions (represented by an empty array when absent).
 Check definitions use executable + args + cwd + timeout, never shell strings.
-Arguments remain literal; command semantics still require human review. No checks
-are executed in M1. Usage has explicit nullable fields; unavailable is not zero.
+Arguments remain literal; command semantics still require human review.
+`runCheck` (`src/infrastructure/checks/run-check.ts`) executes one approved process
+check without a shell, with the runner's minimal environment, a finite timeout and
+bounded output; stdout and stderr are never stored in the evidence record. Timeout,
+spawn failure, cancellation and output-limit become outcome `error`. `exit-code`
+passes only on exit 0; a non-zero exit is `fail`. A `metric` check also needs a
+metric file that the run refreshed (missing before, or mtime, size or hash changed),
+that is a confined, non-symlinked regular file of at most 64 KiB, and whose JSON
+pointer value is a finite number meeting the comparison; otherwise `error`. A
+cwd or metric path that already violates path policy (escape, symlink, junction)
+is a configuration error: `runCheck` throws before starting the process. Only
+library callers run checks so far; no CLI command does. Manual checks are never
+run: `flow attest` records a person's attestation bound to plan hash and HEAD.
+Usage has explicit nullable fields; unavailable is not zero.
 Task reports are worker claims; a later engine must obtain independent evidence.
 Stop reasons are represented but gain state-machine transitions only in M3.
 
