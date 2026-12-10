@@ -1,4 +1,4 @@
-import { mkdir, symlink, writeFile } from 'node:fs/promises';
+import { access, mkdir, symlink, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { Check } from '../src/core/contracts/schemas.js';
@@ -83,14 +83,24 @@ describe('runCheck', { timeout: 60_000 }, () => {
     const refreshed = await run(root, metricCheck(write('{"score": 100}')));
     expect(refreshed.record).toMatchObject({ outcome: 'pass', metricValue: 100 });
   });
-  it('refuses a metric file that is a symbolic link without running the process', async () => {
+  it('throws for a pre-existing symlinked metric file without running the process', async () => {
     const root = await tempRoot();
     await writeFile(path.join(root, 'target.json'), '{"score": 99}');
     try { await symlink('target.json', path.join(root, 'metric.json'), 'file'); }
     catch { return; } // File symlinks need privileges on some Windows hosts; the junction test covers confinement.
-    const result = await run(root, metricCheck(`require('fs').writeFileSync('ran.txt','x')`));
-    expect(result.record).toMatchObject({ outcome: 'error', exitCode: null, metricValue: null });
-    await expect(import('node:fs/promises').then(fs => fs.access(path.join(root, 'ran.txt')))).rejects.toThrow();
+    // Path policy rejects every symlink, so this is a policy error (throw), like the junction case.
+    await expect(run(root, metricCheck(`require('fs').writeFileSync('ran.txt','x')`))).rejects.toThrow('Symlink');
+    await expect(access(path.join(root, 'ran.txt'))).rejects.toThrow();
+  });
+  it('errors when the check itself replaces the metric file with a symlink', async () => {
+    const root = await tempRoot();
+    await writeFile(path.join(root, 'target.json'), '{"score": 99}');
+    try {
+      await symlink('target.json', path.join(root, 'probe.json'), 'file');
+      await unlink(path.join(root, 'probe.json'));
+    } catch { return; } // Same privilege limit as above.
+    const result = await run(root, metricCheck(`require('fs').symlinkSync('target.json', 'metric.json', 'file')`));
+    expect(result.record).toMatchObject({ outcome: 'error', exitCode: 0, metricValue: null });
   });
   it('throws for a metric file inside a directory junction or symlink', async () => {
     const root = await tempRoot();

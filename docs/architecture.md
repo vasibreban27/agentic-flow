@@ -35,7 +35,9 @@ spawn failure, cancellation and output-limit become outcome `error`. `exit-code`
 passes only on exit 0; a non-zero exit is `fail`. A `metric` check also needs a
 metric file that the run refreshed (missing before, or mtime, size or hash changed),
 that is a confined, non-symlinked regular file of at most 64 KiB, and whose JSON
-pointer value is a finite number meeting the comparison; otherwise `error`. Only
+pointer value is a finite number meeting the comparison; otherwise `error`. A
+cwd or metric path that already violates path policy (escape, symlink, junction)
+is a configuration error: `runCheck` throws before starting the process. Only
 library callers run checks so far; no CLI command does. Manual checks are never
 run: `flow attest` records a person's attestation bound to plan hash and HEAD.
 Usage has explicit nullable fields; unavailable is not zero.
