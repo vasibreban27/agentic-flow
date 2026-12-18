@@ -51,6 +51,19 @@ export function assertNotVersionOne(input: unknown, record: 'config' | 'plan' | 
 const branchNameSchema = z.string().regex(/^[A-Za-z0-9._/-]{1,255}$/)
   .refine(name => !name.includes('..') && !name.startsWith('-') && !name.startsWith('/'));
 
+// POSIX or Windows absolute path; adapters re-check against the host at runtime.
+const absolutePathSchema = z.string().min(1).max(1024)
+  .refine(value => !value.includes('\0') && /^(?:\/|[A-Za-z]:[\\/]|\\\\[^\\/])/.test(value), 'must be an absolute path without NUL');
+const modelNameSchema = z.string().regex(/^[A-Za-z0-9._:/-]{1,128}$/).refine(name => !name.startsWith('-'), 'must not start with a dash');
+const providerShape = {
+  executable: absolutePathSchema, home: absolutePathSchema, configDirectory: absolutePathSchema,
+  models: z.strictObject({ economy: modelNameSchema, balanced: modelNameSchema, advanced: modelNameSchema }),
+};
+export const providerSettingsSchema = z.strictObject(providerShape);
+export const codexSettingsSchema = z.strictObject({ ...providerShape, reviewedHookHashes: z.array(hashSchema).max(64).optional() });
+export type ProviderSettings = z.infer<typeof providerSettingsSchema>;
+export type CodexSettings = z.infer<typeof codexSettingsSchema>;
+
 export const configSchema = z.strictObject({
   schemaVersion: z.literal(2),
   defaultProvider: idSchema,
@@ -67,6 +80,7 @@ export const configSchema = z.strictObject({
   checks: z.record(idSchema, checkSchema),
   mcp: z.strictObject({ enabledServers: ids }),
   branches: z.strictObject({ protected: z.array(branchNameSchema).min(1).max(32) }),
+  providers: z.strictObject({ claude: providerSettingsSchema.optional(), codex: codexSettingsSchema.optional() }).optional(),
 });
 export type Config = z.infer<typeof configSchema>;
 export function defaultConfig(): Config {
@@ -80,7 +94,7 @@ export function defaultConfig(): Config {
     checks: { 'human-review': { evidence: {
       type: 'manual', checklist: ['A person reviewed the result against the acceptance criteria'],
     } } },
-    mcp: { enabledServers: [] },
+    mcp: { enabledServers: [] }, providers: {},
     branches: { protected: ['main', 'master', 'develop', 'development', 'staging', 'production'] },
   });
 }

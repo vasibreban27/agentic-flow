@@ -28,6 +28,11 @@ export async function validateConfig(input: unknown, root: string): Promise<Conf
       }
     }
   }
+  for (const [id, settings] of Object.entries(config.providers ?? {})) {
+    if (settings !== undefined && /\.(cmd|bat|ps1)$/i.test(settings.executable)) {
+      throw new Error(`Provider ${id}: the executable must be a native binary, not a script wrapper`);
+    }
+  }
   return config;
 }
 

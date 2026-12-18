@@ -52,21 +52,53 @@ completed every item of a manual check's checklist. It needs an approved plan an
 commit invalidates it. No CLI command runs process checks yet; the library function
 that does is used by later workflow slices.
 
-`flow build <plan-id> --provider fake` runs an approved plan's `implement`, `docs` and
+`flow build <plan-id> --provider <id>` runs an approved plan's `implement`, `docs` and
 `experiment` tasks one at a time. It refuses an unapproved or changed plan, a dirty
 tree, a detached HEAD, a protected branch (`branches.protected` in the config) and a
 HEAD that is not the plan base. After each task Flow compares Git's view of the
 working tree with the task's `owns`, runs the task's process checks, and only then
 stages exactly the changed paths and commits them with `Flow-Plan` and `Flow-Task`
-trailers. Current limitation: the fake provider refuses `workspace-write` access, so
-a CLI build blocks on the first task until real providers are wired in; the engine
-itself is exercised by tests with inline adapters.
+trailers. The fake provider refuses `workspace-write` access, so a build with it blocks
+on the first task; real providers are configured as described below.
 
 `flow discover` shows the project profile Flow derives from Git's file list
 (modules by manifest, CI and instruction files) and caches it in `.flow/cache/`.
 `flow context <plan-id> <task-id>` shows the exact prompt a build would send for a
 task, with the token estimate and what was included or pruned. Neither command
 calls a model; repository text in the prompt is redacted and marked as untrusted.
+
+### Real providers (untested live until slice 8)
+
+`plan`, `build` and `verify --review` also accept `--provider claude` or `--provider codex`.
+Each provider runs only from settings in `.flow/config.json`; Flow never guesses a
+path or a model name. Add a `providers` object (absolute paths, one model per tier):
+
+```json
+"providers": {
+  "claude": {
+    "executable": "/abs/path/to/claude", "home": "/abs/home", "configDirectory": "/abs/flow-claude-config",
+    "models": { "economy": "<model>", "balanced": "<model>", "advanced": "<model>" }
+  },
+  "codex": { "executable": "...", "home": "...", "configDirectory": "...", "models": { "...": "..." },
+             "reviewedHookHashes": ["<sha256 of each reviewed hook>"] }
+}
+```
+
+`providers` is part of the configuration, so editing it invalidates approval of
+existing plans: create a new draft. An unconfigured provider is an error. These
+paths have been exercised only with scripted adapters; no real provider has been
+run, so treat the first live run (slice 8) as unverified.
+
+`flow plan "<goal>" --provider claude --id <plan-id>` composes a planning prompt, asks
+the planner read-only for a plan, then sets `schemaVersion`, `id` and `baseCommit`
+itself and validates the result before storing a draft. Review it, then `approve`.
+
+`flow verify <plan-id> [--review --provider <id>]` runs on a built plan. It needs a
+`flow attest` for every manual check at the current HEAD, re-runs every process check
+at HEAD, and ends `complete` or `blocked`. With `--review` a read-only reviewer
+inspects the plan diff (capped at 256 KiB); `high` and `critical` findings block, lower
+ones are kept in `.flow/reports/<plan-id>-review.json`. `--review` is required when any
+task is `sensitive`.
 
 Plan IDs are unique; rerunning with the same ID fails. Approval binds the validated
 plan, complete configuration and current base commit. Changes invalidate status
@@ -90,9 +122,9 @@ crash leaves it behind, confirm that no Flow invocation is active, inspect the
 stored PID and artifacts, and remove only that lock manually. Never remove an
 active lock. No automatic stale-lock guessing or JSON repair is provided.
 
-Real adapters are available as library modules; the CLI still uses only the fake
-adapter. No scheduler, worktrees, build/verify/resume, hook installation or MCP
-integration is implemented. No commands execute configured checks yet. Paths
+Real adapters are constructed by the CLI only from `providers` in the config and have
+not run live. No scheduler, worktrees, resume, hook installation or MCP integration
+is implemented. Process checks run only inside `build` and `verify`. Paths
 are conservative and reject all symlinks and sensitive paths, including secret
 example files; sensitive task exceptions will require an explicit later policy.
 Process execution is shell-free, bounded and uses a minimal environment, which

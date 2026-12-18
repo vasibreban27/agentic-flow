@@ -3,7 +3,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach } from 'vitest';
 import { runProcess } from '../src/infrastructure/process/runner.js';
-import { defaultConfig } from '../src/core/contracts/schemas.js';
+import type { AgentExecutionResult, AgentRequest, ProviderAdapter } from '../src/core/contracts/adapter.js';
+import { defaultConfig, unknownUsage } from '../src/core/contracts/schemas.js';
 import type { Plan } from '../src/core/contracts/schemas.js';
 
 const roots: string[] = [];
@@ -52,4 +53,26 @@ export async function fixtureRepo(): Promise<string> {
     '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', 'commit', '-m', 'fixture']);
   await localGitConfig(root);
   return root;
+}
+
+// An inline adapter: records every request and answers from the script. No process, no model.
+export type Reply = Partial<AgentExecutionResult>;
+export function scriptedAdapter(
+  respond: (request: AgentRequest, call: number) => Reply | Promise<Reply>, requests: AgentRequest[] = [],
+): ProviderAdapter {
+  let call = 0;
+  return {
+    id: 'scripted',
+    async probe() {
+      return {
+        structuredOutput: true, usageReporting: false, nativeHooks: false,
+        readOnlyMode: true, workspaceSandbox: true, mcpConfiguration: false,
+      };
+    },
+    async execute(request): Promise<AgentExecutionResult> {
+      requests.push(request);
+      call += 1;
+      return { status: 'ok', output: null, usage: { ...unknownUsage }, durationMs: 0, ...await respond(request, call) };
+    },
+  };
 }

@@ -9,8 +9,8 @@ core contracts never import an adapter or CLI. The fake adapter implements the
 provider-neutral interface and returns scripted, untrusted output with unknown
 usage. Validation remains at the caller boundary. It refuses write/MCP requests.
 Real provider IDs, model names, event parsers and capability enforcement belong
-to M2 adapters, not core. Both real adapters now exist as library modules; the CLI
-still registers only fake. `executeValidated` checks the neutral envelope and
+to M2 adapters, not core. Both real adapters exist as library modules; the CLI
+constructs them only from `providers` in the approved config (see slice 6). `executeValidated` checks the neutral envelope and
 caller-selected Zod payload; semantic validation remains separate.
 
 ## Data contracts
@@ -177,6 +177,44 @@ is not guaranteed. Interrupted temporary files never become authoritative state.
   profile's fixed list even though they are write-protected.
 - `flow discover` and `flow context <plan> <task>` show the profile and a task's
   composed build prompt. Neither calls a model; only the discovery cache is written.
+
+## Real planning, verify and review (M3 slice 6)
+
+- Providers are configured in `.flow/config.json` under `providers.claude` and
+  `providers.codex` (absolute executable, home and config directory, model name per
+  tier; Codex may add `reviewedHookHashes`). They are part of the approved
+  configuration, so changing them invalidates approval. `src/cli/providers.ts`
+  (`createAdapter`) is the only place that constructs real adapters, and only from
+  those settings; an unconfigured provider is an error and an adapter whose runtime
+  checks refuse is reported as "cannot run here". `runCli` accepts an optional
+  adapter factory so tests script every provider id; production passes none.
+- `flow plan <goal> --provider <id>` (real or injected provider) composes a planning
+  prompt (`composePlanContext`: policy, planner role, plan skill, the goal verbatim,
+  Flow's constraints, output rules; then profile and project instructions as optional
+  redacted material), calls the planner read-only, and then **overwrites the
+  Flow-owned fields**: `schemaVersion` is 2, `id` is the requested id and `baseCommit`
+  is the current HEAD. Only then does `validatePlan` run, so a model can neither
+  choose another plan id nor claim another base. Any failure stores nothing. The
+  `fake` provider keeps the demonstration fixture.
+- `runVerify` (`src/core/workflow/verify.ts`) is core code over injected ports (Git
+  `head`/`changes`/`diff`, `runCheck`, an optional adapter, `composeReview`,
+  `saveReport`, `save`, `now`, a signal). Preconditions throw and leave state untouched:
+  status `built`, HEAD equal to `expectedHead`, a clean tree, an attestation at HEAD for
+  every manual check of every task (for that task or plan-wide), and `--review` when
+  any task is `sensitive`. Then `startVerify`, manual evidence records, and every
+  distinct process check re-run once at HEAD with no task attached. A check that does
+  not `pass`, or that leaves the working tree or HEAD changed, blocks the plan
+  (`blocked`, respectively `scope`). `verifyPassed` and `complete` end a clean run.
+- Review (`--review --provider <id>`) sends the reviewer (read-only, the configured
+  reviewer tier) the plan summary, the evidence summary and the diff from the plan
+  base to HEAD, capped at 256 KiB (`truncated` is told to the reviewer). The diff is
+  redacted, fenced and marked untrusted; required sections are never cut. The
+  validated report and its usage are stored in `.flow/reports/<plan-id>-review.json`.
+  A reviewer failure, or a report for another id, blocks (`blocked`); a `high` or
+  `critical` finding blocks as a `decision`; `low` and `medium` findings remain in
+  the report as follow-ups. Flow also re-checks that the reviewer left the tree alone.
+- Reports are written by Flow from validated output and are not evidence by
+  themselves: the process and manual evidence records are the gates.
 
 M2 implements bounded CLI adapters, parsers and normalization. M3 adds workflow,
 context, discovery and resume. M4 will add worktree/integration safety; neither

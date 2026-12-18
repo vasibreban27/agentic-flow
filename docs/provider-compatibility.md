@@ -117,3 +117,12 @@ Official references and local help checked 2026-12-04:
 [Claude settings](https://code.claude.com/docs/en/settings),
 [Claude MCP](https://code.claude.com/docs/en/mcp),
 [Codex non-interactive](https://developers.openai.com/codex/noninteractive).
+
+## Configuration and construction (M3 slice 6)
+
+Providers are now configured in `.flow/config.json` (`providers.claude`,
+`providers.codex`) and constructed only by the CLI composition root
+(`src/cli/providers.ts`), never by core or by workflow code. Nothing else about
+compatibility changes: the invocation gates, parsing and evidence limits above
+stand as written. No live verification was done in this slice and no real provider
+CLI was started; real planning, build and review stay untested live until slice 8.

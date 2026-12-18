@@ -8,6 +8,64 @@ import { validateConfig, validatePlan } from '../src/core/policy/validate.js';
 import { approve, assertBinding, draftState, hash } from '../src/core/state/approval.js';
 import { defaultConfig, samplePlan, tempRoot } from './helpers.js';
 
+describe('provider settings in the config', () => {
+  const settings = () => ({
+    executable: '/opt/tools/claude', home: '/home/flow', configDirectory: '/home/flow/.cfg',
+    models: { economy: 'model-e', balanced: 'vendor/model:b-1.2', advanced: 'model_a' },
+  });
+  const withProviders = (providers: unknown) => ({ ...defaultConfig(), providers });
+  it('defaults to no providers and accepts a config without the field', () => {
+    expect(defaultConfig().providers).toEqual({});
+    const without: Record<string, unknown> = { ...defaultConfig() };
+    delete without.providers;
+    expect(configSchema.parse(without).providers).toBeUndefined();
+  });
+  it('accepts POSIX and Windows absolute paths, valid models and hook hashes', () => {
+    const parsed = configSchema.parse(withProviders({
+      claude: settings(),
+      codex: { ...settings(), executable: 'C:\\tools\\codex.exe', home: '\\\\host\\share\\home', reviewedHookHashes: ['a'.repeat(64)] },
+    }));
+    expect(parsed.providers?.codex?.reviewedHookHashes).toEqual(['a'.repeat(64)]);
+  });
+  it.each([
+    ['a relative executable', { ...settings(), executable: 'claude' }],
+    ['a relative home', { ...settings(), home: 'home/flow' }],
+    ['a dot-relative config directory', { ...settings(), configDirectory: './cfg' }],
+    ['a NUL in a path', { ...settings(), home: '/home/\0flow' }],
+    ['an over-long path', { ...settings(), home: `/${'a'.repeat(1024)}` }],
+    ['a model with a space', { ...settings(), models: { ...settings().models, economy: 'bad model' } }],
+    ['a model with a shell character', { ...settings(), models: { ...settings().models, economy: 'm;rm' } }],
+    ['a model starting with a dash', { ...settings(), models: { ...settings().models, economy: '--flag' } }],
+    ['an empty model', { ...settings(), models: { ...settings().models, advanced: '' } }],
+    ['an over-long model', { ...settings(), models: { ...settings().models, advanced: 'm'.repeat(129) } }],
+    ['a missing tier', { ...settings(), models: { economy: 'a', balanced: 'b' } }],
+    ['an unknown setting', { ...settings(), extra: 1 }],
+    ['an unknown model tier', { ...settings(), models: { ...settings().models, premium: 'x' } }],
+    ['hook hashes on claude', { ...settings(), reviewedHookHashes: [] }],
+  ])('rejects %s', (_name, claude) => {
+    expect(() => configSchema.parse(withProviders({ claude }))).toThrow();
+  });
+  it.each([
+    ['a short hash', ['abc']], ['an uppercase hash', ['A'.repeat(64)]], ['a non-string hash', [1]],
+  ])('rejects %s for codex', (_name, reviewedHookHashes) => {
+    expect(() => configSchema.parse(withProviders({ codex: { ...settings(), reviewedHookHashes } }))).toThrow();
+  });
+  it('rejects an unknown provider and unknown fields', () => {
+    expect(() => configSchema.parse(withProviders({ gemini: settings() }))).toThrow();
+    expect(() => configSchema.parse({ ...withProviders({}), extra: 1 })).toThrow();
+  });
+  it('validateConfig applies the same checks and refuses script wrappers', async () => {
+    const root = await tempRoot();
+    await expect(validateConfig(withProviders({ claude: settings() }), root)).resolves.toHaveProperty('providers.claude.home', '/home/flow');
+    await expect(validateConfig(withProviders({ claude: { ...settings(), executable: 'claude' } }), root)).rejects.toThrow();
+    await expect(validateConfig(withProviders({ claude: { ...settings(), executable: '/opt/claude.cmd' } }), root))
+      .rejects.toThrow('native binary');
+  });
+  it('changes the config hash, so approval is invalidated', () => {
+    expect(hash(configSchema.parse(withProviders({ claude: settings() })))).not.toBe(hash(configSchema.parse(defaultConfig())));
+  });
+});
+
 describe('strict versioned contracts', () => {
   it('validates the default config and plan without inventing usage', () => {
     expect(Object.keys(configSchema.parse(defaultConfig()).checks)).toEqual(['human-review']);
