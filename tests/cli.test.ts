@@ -1,11 +1,14 @@
-import { readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { runCli } from '../src/cli/app.js';
 import { doctor } from '../src/cli/doctor.js';
 import { readJournal } from '../src/infrastructure/filesystem/journal.js';
 import { JsonStore } from '../src/infrastructure/filesystem/json-store.js';
-import { defaultConfig, fixtureRepo, git, tempRoot } from './helpers.js';
+import type { AgentRequest } from '../src/core/contracts/adapter.js';
+import type { Check } from '../src/core/contracts/schemas.js';
+import { defaultConfig, fixtureRepo, git, scriptedAdapter, tempRoot } from './helpers.js';
+import type { Reply } from './helpers.js';
 
 // Each test spawns many Git processes; on Windows a single test already takes ~13 s
 // alone and exceeds 15 s under full-suite load.
@@ -78,7 +81,7 @@ describe('M1 CLI in disposable repositories', { timeout: 60_000 }, () => {
   });
   it('does not invoke real providers or accept malformed arguments', async () => {
     const root = await tempRoot();
-    await expect(runCli(['plan', 'Demo', '--provider', 'codex', '--id', 'demo'], root)).rejects.toThrow('Usage');
+    await expect(runCli(['plan', 'Demo', '--provider', 'codex'], root)).rejects.toThrow('Usage: flow plan');
     for (const args of [['build', 'demo'], ['init', '--force'], ['approve', '../escape'], ['doctor', '--fix'], ['status']]) {
       await expect(runCli(args, root)).rejects.toThrow();
     }
@@ -86,8 +89,7 @@ describe('M1 CLI in disposable repositories', { timeout: 60_000 }, () => {
   });
   it('rejects malformed build commands', async () => {
     const root = await tempRoot();
-    for (const args of [['build'], ['build', 'demo'], ['build', 'demo', '--provider', 'codex'],
-      ['build', 'demo', '--provider', 'fake', '--extra'], ['build', '../escape', '--provider', 'fake']]) {
+    for (const args of [['build'], ['build', 'demo'], ['build', 'demo', '--provider', 'fake', '--extra'], ['build', '../escape', '--provider', 'fake']]) {
       await expect(runCli(args, root), args.join(' ')).rejects.toThrow();
     }
     await expect(runCli(['build', 'demo'], root)).rejects.toThrow('Usage: flow build');
@@ -197,6 +199,124 @@ describe('M1 CLI in disposable repositories', { timeout: 60_000 }, () => {
     await expect(runCli(['attest', 'demo', 'unit', '--confirm'], root)).rejects.toThrow('manual');
   });
 });
+describe('M3 slice 6: providers, verify and review through runCli', { timeout: 180_000 }, () => {
+  const unit: Check = {
+    executable: process.execPath, args: ['-e', 'process.exit(0)'], cwd: '.', timeoutSeconds: 30, evidence: { type: 'exit-code' },
+  };
+  const taskReport = (taskId: string) => ({
+    schemaVersion: 1, taskId, outcome: 'done', summary: 'done', filesClaimed: [], evidence: [], concerns: [],
+    stopReason: null, blockerCode: null,
+  });
+  const goodPlan = (base: string, risk = 'normal') => ({
+    schemaVersion: 2, id: 'ignored', goal: 'Add a file', baseCommit: base, decisions: [],
+    tasks: [{
+      id: 'T1', title: 'Add the file', kind: 'implement', role: 'developer', dependsOn: [], owns: ['src/added.ts'],
+      readFirst: [], acceptanceCriteria: ['The file exists'], checks: ['unit', 'human-review'], risk, tier: 'balanced',
+    }],
+  });
+  // One inline adapter plays planner, developer and reviewer for every provider id.
+  function crew(root: string, review: Reply, requests: AgentRequest[], risk = 'normal') {
+    return { adapter: () => scriptedAdapter(async request => {
+      if (request.role === 'planner') return { output: goodPlan(await git(root, ['rev-parse', 'HEAD']), risk) };
+      if (request.role === 'developer') {
+        await mkdir(path.join(request.cwd, 'src'), { recursive: true });
+        await writeFile(path.join(request.cwd, 'src/added.ts'), 'export const added = 1;\n');
+        return { output: taskReport(request.taskId) };
+      }
+      return review;
+    }, requests) };
+  }
+  async function built(risk = 'normal', review: Reply = { output: { schemaVersion: 1, taskId: 'demo', findings: [] } }) {
+    const root = await fixtureRepo();
+    await runCli(['init'], root);
+    const store = new JsonStore(root);
+    await store.write('config.json', { ...defaultConfig(), checks: { ...defaultConfig().checks, unit } });
+    const requests: AgentRequest[] = [];
+    const deps = crew(root, review, requests, risk);
+    await runCli(['plan', 'Add a file', '--provider', 'claude', '--id', 'demo'], root, deps);
+    await runCli(['approve', 'demo'], root);
+    const outcome = await runCli(['build', 'demo', '--provider', 'codex'], root, deps);
+    expect(outcome).toMatchObject({ status: 'built' });
+    return { root, deps, requests, store };
+  }
+
+  it('rejects malformed plan, build and verify commands', async () => {
+    const root = await tempRoot();
+    for (const [args, usage] of [
+      [['plan', 'Goal', '--provider', 'claude'], 'Usage: flow plan'],
+      [['plan', 'Goal', '--id', 'demo', '--provider'], 'Usage: flow plan'],
+      [['plan', 'Goal', '--provider', 'claude', '--name', 'demo'], 'Usage: flow plan'],
+      [['build', 'demo'], 'Usage: flow build'],
+      [['build', 'demo', '--provider'], 'Usage: flow build'],
+      [['verify'], 'Usage: flow verify'],
+      [['verify', 'demo', '--review'], 'Usage: flow verify'],
+      [['verify', 'demo', '--provider', 'claude'], 'Usage: flow verify'],
+      [['verify', 'demo', '--review', '--review', '--provider', 'claude'], 'Usage: flow verify'],
+      [['verify', 'demo', '--bogus'], 'Usage: flow verify'],
+    ] as [string[], string][]) {
+      await expect(runCli(args, root), args.join(' ')).rejects.toThrow(usage);
+    }
+    await expect(runCli(['verify', '../escape'], root)).rejects.toThrow();
+    await expect(runCli(['plan', 'Goal', '--provider', 'bad id', '--id', 'demo'], root)).rejects.toThrow();
+    const help = await runCli(['--help'], root) as string;
+    expect(help).toContain('flow verify');
+    expect(help).toContain('--review');
+  });
+
+  it('reports unconfigured providers for build and verify before any call', async () => {
+    const root = await fixtureRepo();
+    await runCli(['init'], root);
+    await runCli(['plan', 'Demo', '--provider', 'fake', '--id', 'demo'], root);
+    await runCli(['approve', 'demo'], root);
+    const before = await readFile(path.join(root, '.flow/state/demo.json'), 'utf8');
+    await expect(runCli(['build', 'demo', '--provider', 'claude'], root)).rejects.toThrow('Provider claude is not configured');
+    await expect(runCli(['build', 'demo', '--provider', 'nope'], root)).rejects.toThrow('Unknown provider: nope');
+    await expect(runCli(['verify', 'demo'], root)).rejects.toThrow('built plan');
+    await expect(runCli(['verify', 'demo', '--review', '--provider', 'codex'], root)).rejects.toThrow('Provider codex is not configured');
+    expect(await readFile(path.join(root, '.flow/state/demo.json'), 'utf8')).toBe(before);
+  });
+
+  it('plans, builds, attests and verifies end to end with injected providers', async () => {
+    const { root, deps, requests, store } = await built();
+    await expect(runCli(['verify', 'demo'], root, deps)).rejects.toThrow('human-review/T1');
+    await runCli(['attest', 'demo', 'human-review', '--confirm'], root);
+    const result = await runCli(['verify', 'demo', '--review', '--provider', 'claude'], root, deps) as {
+      status: string; stop: null; review: { findings: Record<string, number>; report: string };
+    };
+    expect(result).toMatchObject({ status: 'complete', stop: null, review: { findings: { low: 0, high: 0 }, report: '.flow/reports/demo-review.json' } });
+    expect(await runCli(['status', 'demo'], root)).toHaveProperty('status', 'complete');
+    const reviewRequest = requests.find(request => request.role === 'reviewer')!;
+    expect(reviewRequest).toMatchObject({ taskId: 'review', access: 'read-only', tier: 'balanced', allowedMcpServers: [] });
+    expect(reviewRequest.prompt).toContain('+++ b/src/added.ts');
+    expect(reviewRequest.prompt).toContain('# Plan summary');
+    expect(reviewRequest.prompt).toContain('"check":"unit"');
+    expect(await store.read('reports/demo-review.json')).toMatchObject({ report: { taskId: 'demo', findings: [] } });
+    expect((await readJournal(store, 'demo')).map(item => item.event).slice(-3)).toEqual(['start-verify', 'verify-passed', 'complete']);
+    expect(await git(root, ['status', '--porcelain'])).toBe('');
+  });
+
+  it('verifies without a review when no task is sensitive, and refuses a repeat run', async () => {
+    const { root, deps } = await built();
+    await runCli(['attest', 'demo', 'human-review', '--task', 'T1', '--confirm'], root);
+    expect(await runCli(['verify', 'demo'], root, deps)).toMatchObject({ status: 'complete', evidence: 3 });
+    await expect(runCli(['verify', 'demo'], root, deps)).rejects.toThrow('built plan');
+  });
+
+  it('requires --review for a sensitive plan and blocks on a high finding', async () => {
+    const high = { output: { schemaVersion: 1, taskId: 'demo', findings: [
+      { severity: 'high', file: 'src/added.ts', reason: 'unsafe', evidence: 'line 1' }] } };
+    const { root, deps } = await built('sensitive', high);
+    await runCli(['attest', 'demo', 'human-review', '--confirm'], root);
+    const before = await readFile(path.join(root, '.flow/state/demo.json'), 'utf8');
+    await expect(runCli(['verify', 'demo'], root, deps)).rejects.toThrow('--review');
+    expect(await readFile(path.join(root, '.flow/state/demo.json'), 'utf8')).toBe(before);
+    const result = await runCli(['verify', 'demo', '--review', '--provider', 'claude'], root, deps) as {
+      status: string; stop: { reason: string }; review: { findings: { high: number } };
+    };
+    expect(result).toMatchObject({ status: 'blocked', stop: { reason: 'decision' }, review: { findings: { high: 1 } } });
+  });
+});
+
 it('doctor reports advertised flags without claiming verified capabilities', async () => {
   const root = await tempRoot();
   const result = await doctor(root, async request => ({

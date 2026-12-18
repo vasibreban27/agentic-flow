@@ -55,6 +55,21 @@ export async function changes(root: string): Promise<string[]> {
   return [...found].sort();
 }
 
+// Unified diff between two commits, bounded: `truncated` is true when the output hit maxBytes.
+export async function diff(root: string, base: string, tip: string, maxBytes: number): Promise<{ text: string; truncated: boolean }> {
+  const range = [commitSchema.parse(base), commitSchema.parse(tip)];
+  const result = await runProcess({
+    executable: 'git', args: ['diff', '--no-color', '--no-ext-diff', '--no-textconv', ...range, '--'], cwd: root,
+    timeoutMs: 30_000, maxOutputBytes: maxBytes, env: literal,
+  });
+  if (result.reason === 'output-limit') return { text: result.stdout, truncated: true };
+  if (result.reason !== 'exit' || result.exitCode !== 0) {
+    const detail = result.stderr.trim().slice(-1024);
+    throw new Error(`git diff failed (${result.reason}${result.exitCode === null ? '' : ` ${result.exitCode}`})${detail ? `: ${detail}` : ''}`);
+  }
+  return { text: result.stdout, truncated: false };
+}
+
 export async function commit(root: string, paths: readonly string[], message: string): Promise<string> {
   if (paths.length === 0) throw new Error('Nothing to commit');
   await git(root, ['add', '-A', '--', ...paths], { env: literal });

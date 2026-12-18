@@ -117,4 +117,33 @@ describe('Git repository module', { timeout: 60_000 }, () => {
     await repository.commit(root, ['two.txt'], 'two\n\nFlow-Plan: p');
     expect((await repository.observe(root)).trailer).toBeNull();
   });
+
+  it('diffs two commits as plain text, bounded, and flags truncation', async () => {
+    const root = await fixtureRepo();
+    const base = await repository.head(root);
+    await put(root, 'sp ace/ünï.txt', 'first line\nsecond line\n');
+    await repository.commit(root, ['sp ace/ünï.txt'], 'add');
+    const tip = await repository.head(root);
+    const full = await repository.diff(root, base, tip, 65536);
+    expect(full.truncated).toBe(false);
+    expect(full.text).toContain('+first line');
+    expect(full.text).toContain('+second line');
+    expect(full.text).not.toContain('\u001b[');
+    expect(await repository.diff(root, tip, tip, 65536)).toEqual({ text: '', truncated: false });
+    const exact = await repository.diff(root, base, tip, Buffer.byteLength(full.text));
+    expect(exact).toEqual(full);
+    const cut = await repository.diff(root, base, tip, 40);
+    expect(cut.truncated).toBe(true);
+    expect(Buffer.byteLength(cut.text)).toBeLessThanOrEqual(40);
+    expect(full.text.startsWith(cut.text)).toBe(true);
+  });
+
+  it('refuses anything that is not a full commit id for a diff', async () => {
+    const root = await fixtureRepo();
+    const base = await repository.head(root);
+    for (const bad of ['HEAD', '--output=x', base.slice(0, 7), '']) {
+      await expect(repository.diff(root, bad, base, 1024), bad).rejects.toThrow();
+    }
+    await expect(repository.diff(root, 'e'.repeat(40), base, 1024)).rejects.toThrow('git diff failed');
+  });
 });

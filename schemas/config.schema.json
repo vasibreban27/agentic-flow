@@ -264,6 +264,120 @@
         "protected"
       ],
       "additionalProperties": false
+    },
+    "providers": {
+      "type": "object",
+      "properties": {
+        "claude": {
+          "type": "object",
+          "properties": {
+            "executable": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024
+            },
+            "home": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024
+            },
+            "configDirectory": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024
+            },
+            "models": {
+              "type": "object",
+              "properties": {
+                "economy": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9._:/-]{1,128}$"
+                },
+                "balanced": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9._:/-]{1,128}$"
+                },
+                "advanced": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9._:/-]{1,128}$"
+                }
+              },
+              "required": [
+                "economy",
+                "balanced",
+                "advanced"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "executable",
+            "home",
+            "configDirectory",
+            "models"
+          ],
+          "additionalProperties": false
+        },
+        "codex": {
+          "type": "object",
+          "properties": {
+            "executable": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024
+            },
+            "home": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024
+            },
+            "configDirectory": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024
+            },
+            "models": {
+              "type": "object",
+              "properties": {
+                "economy": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9._:/-]{1,128}$"
+                },
+                "balanced": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9._:/-]{1,128}$"
+                },
+                "advanced": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9._:/-]{1,128}$"
+                }
+              },
+              "required": [
+                "economy",
+                "balanced",
+                "advanced"
+              ],
+              "additionalProperties": false
+            },
+            "reviewedHookHashes": {
+              "maxItems": 64,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              }
+            }
+          },
+          "required": [
+            "executable",
+            "home",
+            "configDirectory",
+            "models"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
     }
   },
   "required": [
