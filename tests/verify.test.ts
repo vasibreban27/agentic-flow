@@ -4,10 +4,9 @@ import { describe, expect, it } from 'vitest';
 import type { AgentRequest } from '../src/core/contracts/adapter.js';
 import { configSchema, planSchema } from '../src/core/contracts/schemas.js';
 import type { Check, Config, Plan, State } from '../src/core/contracts/schemas.js';
-import { confinedPath } from '../src/core/policy/paths.js';
-import { approve, draftState, hash } from '../src/core/state/approval.js';
+import { approve, draftState } from '../src/core/state/approval.js';
 import { attest } from '../src/core/state/evidence.js';
-import { runBuild } from '../src/core/workflow/build.js';
+import { finishBuild, startRun, startTask, taskBuilt, taskVerified } from '../src/core/workflow/transitions.js';
 import { runVerify, reviewDiffLimit } from '../src/core/workflow/verify.js';
 import type { VerifyPorts, VerifyResult } from '../src/core/workflow/verify.js';
 import { runCheck } from '../src/infrastructure/checks/run-check.js';
@@ -38,7 +37,9 @@ const review = (plan: string, findings: { severity: string; file?: string; reaso
 });
 
 interface Setup { risk?: 'normal' | 'sensitive'; bigFile?: boolean }
-// Builds a real plan with two Flow commits (inline worker adapter), leaving a `built` state.
+// A real plan with two Flow commits and a `built` state, produced directly through the
+// transitions instead of runBuild: build is covered by build.test.ts, and running it per
+// test made this file take minutes on Windows.
 async function harness(setup: Setup = {}) {
   const root = await fixtureRepo();
   const store = new JsonStore(root);
@@ -63,24 +64,21 @@ async function harness(setup: Setup = {}) {
   await saveState(store, 'demo', approved);
   const runCheckAt = (checkId: string, check: Check, taskId: string | null, commit: string) =>
     runCheck({ root, checkId, check, taskId, commit, now: () => testNow }).then(result => result.record);
-  const built = await runBuild(approved, plan, config, {
-    git: {
-      head: () => repository.head(root), branch: () => repository.branch(root), changes: () => repository.changes(root),
-      commit: (paths, message) => repository.commit(root, paths, message),
-    },
-    adapter: scriptedAdapter(async request => {
-      await put(root, request.taskId === 'T1' ? 'src/one.ts' : 'src/two.ts', setup.bigFile ? `${'a line of code\n'.repeat(30000)}` : 'content\n');
-      return { output: {
-        schemaVersion: 1, taskId: request.taskId, outcome: 'done', summary: 'done', filesClaimed: [], evidence: [],
-        concerns: [], stopReason: null, blockerCode: null,
-      } };
-    }),
-    root, runCheck: runCheckAt,
-    bindings: async () => ({ planHash: hash(plan), configHash: hash(config) }),
-    isConfined: async file => { try { await confinedPath(root, file); return true; } catch { return false; } },
-    compose: async task => `COMPOSED ${task.id}`, save: next => saveState(store, 'demo', next),
-    now: () => testNow, signal: new AbortController().signal,
-  });
+  let built = startRun(approved, plan, testNow);
+  await saveState(store, 'demo', built);
+  for (const [taskId, file] of [['T1', 'src/one.ts'], ['T2', 'src/two.ts']] as const) {
+    built = startTask(built, plan, config, taskId, testNow);
+    await saveState(store, 'demo', built);
+    await put(root, file, setup.bigFile ? `${'a line of code\n'.repeat(30000)}` : 'content\n');
+    built = taskBuilt(built, plan, taskId, testNow);
+    await saveState(store, 'demo', built);
+    const title = plan.tasks.find(task => task.id === taskId)?.title ?? taskId;
+    const commit = await repository.commit(root, [file], `flow(demo/${taskId}): ${title}\n\nFlow-Plan: demo\nFlow-Task: ${taskId}`);
+    built = taskVerified(built, plan, taskId, commit, testNow);
+    await saveState(store, 'demo', built);
+  }
+  built = finishBuild(built, plan, testNow);
+  await saveState(store, 'demo', built);
   if (built.status !== 'built') throw new Error(`Fixture build ended ${built.status}`);
   const head = await repository.head(root);
   const attested = (state: State, taskId: string | null = 'T1') =>
