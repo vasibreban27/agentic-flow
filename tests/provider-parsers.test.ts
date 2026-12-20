@@ -17,6 +17,7 @@ describe.each(parsers)('$name defensive parsing', ({ parse, valid }) => {
   });
   it.each([
     ['not logged in', 'AUTH_REQUIRED'], ['rate_limit_exceeded', 'RATE_LIMIT'],
+    ["The 'gpt-5.3-codex' model is not supported when using Codex with a ChatGPT account.", 'UNSUPPORTED_CAPABILITY'],
     ['policy denied', 'POLICY_DENIED'], ['ordinary failure', 'PROCESS_FAILED'],
   ])('normalizes nonzero errors without exposing raw output: %s', (stderr, errorCode) => {
     const result = parse(processResult('', { stderr, exitCode: 1 }));

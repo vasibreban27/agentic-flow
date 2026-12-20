@@ -1,6 +1,9 @@
 # M3 handoff: sequential workflow
 
-Status: in progress since 2026-12-09. ADR 0004 accepted; `AGENTS.md` scopes work to M3.
+Status: complete on 2026-12-20 for the pinned WSL2 host and the deterministic
+Windows/Linux suite. ADR 0004 accepted; `AGENTS.md` still scopes implementation
+to M3. See `docs/provider-compatibility.md` for live evidence and limits, and
+`docs/m3-manual-test.md` for a disposable manual walkthrough.
 Source of scope: specification sections 5, 7–11 and the M3 roadmap row, plus
 ADR 0004 (task kinds, evidence types, profile packs).
 Read this file plus the current contracts instead of the whole specification.

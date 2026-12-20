@@ -90,3 +90,18 @@ Real adapters are library modules only. The CLI remains fake-only and its existi
 plan/approval/status round trip passes through the shared local validation boundary.
 No workflow, scheduler, worktree, resume or integration engine was implemented.
 M3 remains the next milestone and has not started.
+
+## M3 verification — 2026-12-20
+
+The statements above are historical M0–M2 checkpoints. At the M3 exit gate,
+`npm run check` passed on native Windows (530 passed, 3 POSIX-only tests skipped)
+and Ubuntu 24.04.3 on WSL2 (all 533 passed). Ubuntu used a temporary copy of the
+current sources and existing Linux dependencies whose `package-lock.json` exactly
+matched the checkout. The Windows `node_modules` could not run Vitest in WSL
+because its optional Linux Rollup binary was absent; no dependency was installed
+or project configuration changed. Contracts were unchanged, so `npm run schemas`
+was not required for this slice.
+
+The separately approved live smoke also completed the sequential workflow in
+both provider directions and exercised resume after a verified checkpoint. See
+`docs/provider-compatibility.md` for exact calls, versions, evidence and limits.

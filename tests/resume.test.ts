@@ -5,7 +5,7 @@ import { runCli } from '../src/cli/app.js';
 import type { AgentRequest } from '../src/core/contracts/adapter.js';
 import { planSchema } from '../src/core/contracts/schemas.js';
 import { draftState, approve } from '../src/core/state/approval.js';
-import { finishBuild, startRun, startTask, taskBuilt, taskVerified } from '../src/core/workflow/transitions.js';
+import { startRun, startTask, taskBuilt, taskVerified } from '../src/core/workflow/transitions.js';
 import { saveState, readJournal } from '../src/infrastructure/filesystem/journal.js';
 import { JsonStore } from '../src/infrastructure/filesystem/json-store.js';
 import { defaultConfig, fixtureRepo, git, samplePlan, scriptedAdapter, testNow } from './helpers.js';
@@ -149,8 +149,7 @@ describe('M3 status and resume', { timeout: 120_000 }, () => {
       state = taskVerified(state, h.plan, task.id, await git(h.root, ['rev-parse', 'HEAD']), testNow);
       await saveState(h.store, 'demo', state);
     }
-    state = finishBuild(state, h.plan, testNow);
-    await saveState(h.store, 'demo', state);
+    expect(await runCli(['resume', 'demo'], h.root)).toMatchObject({ status: 'built' });
     await runCli(['attest', 'demo', 'human-review', '--confirm'], h.root);
     const result = await runCli(['resume', 'demo'], h.root) as { status: string };
     expect(result.status).toBe('complete');

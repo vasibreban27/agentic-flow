@@ -139,7 +139,7 @@ export async function runVerify(state: State, plan: Plan, config: Config, ports:
     const result = await executeValidated(ports.adapter, {
       runId: plan.id, taskId: 'review', role: 'reviewer', tier: config.routing.reviewer, cwd: ports.root,
       prompt: await ports.composeReview(current, text, truncated),
-      outputSchema: z.toJSONSchema(reviewReportSchema) as Record<string, unknown>, access: 'read-only',
+      outputSchema: z.toJSONSchema(reviewReportSchema, { target: 'draft-7' }) as Record<string, unknown>, access: 'read-only',
       timeoutMs: config.execution.taskTimeoutMinutes * 60_000, allowedMcpServers: [],
     }, reviewReportSchema, ports.signal);
     if (result.status !== 'ok') {

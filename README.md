@@ -4,10 +4,11 @@ A local-first, provider-agnostic software engineering toolkit. Deterministic cod
 will own execution, approval and evidence; existing coding-agent CLIs will supply
 reasoning. Target projects can use any language or framework.
 
-This repository implements the **M0–M2 foundation and M3 slices 1–7**. Real `plan`,
-`build`, `verify` and `resume` are available through configured providers, but no
-end-to-end live provider smoke has been recorded. The fake provider is a deterministic
-planning fixture and cannot write task files.
+This repository implements the **M0–M3 sequential workflow**. Real `plan`, `build`,
+`verify` and `resume` are available through configured providers. Both provider
+orders completed a small live smoke on the pinned WSL2 host; broader provider and
+platform behavior remains unverified. The fake provider is a deterministic planning
+fixture and cannot write task files. See the [manual WSL2 walkthrough](docs/m3-manual-test.md).
 
 ## Development
 
@@ -67,7 +68,7 @@ on the first task; real providers are configured as described below.
 task, with the token estimate and what was included or pruned. Neither command
 calls a model; repository text in the prompt is redacted and marked as untrusted.
 
-### Real providers (untested live until slice 8)
+### Real providers
 
 `plan`, `build` and `verify --review` also accept `--provider claude` or `--provider codex`.
 Each provider runs only from settings in `.flow/config.json`; Flow never guesses a
@@ -86,8 +87,9 @@ path or a model name. Add a `providers` object (absolute paths, one model per ti
 
 `providers` is part of the configuration, so editing it invalidates approval of
 existing plans: create a new draft. An unconfigured provider is an error. These
-paths have been exercised only with scripted adapters; no real provider has been
-run, so treat the first live run (slice 8) as unverified.
+paths were exercised with scripted adapters and the narrow M3 live smoke recorded in
+[provider compatibility](docs/provider-compatibility.md). Inspect the config and plan
+in a disposable repository before approving a run.
 
 `flow plan "<goal>" --provider claude --id <plan-id>` composes a planning prompt, asks
 the planner read-only for a plan, then sets `schemaVersion`, `id` and `baseCommit`
@@ -130,8 +132,8 @@ crash leaves it behind, confirm that no Flow invocation is active, inspect the
 stored PID and artifacts, and remove only that lock manually. Never remove an
 active lock. No automatic stale-lock guessing or JSON repair is provided.
 
-Real adapters are constructed by the CLI only from `providers` in the config and have
-not run live. No parallel scheduler, worktrees, hook installation or MCP integration
+Real adapters are constructed by the CLI only from `providers` in the config. The
+pinned WSL2 smoke passed; native Windows execution remains unverified. No parallel scheduler, worktrees, hook installation or MCP integration
 is implemented. Process checks run only inside `build` and `verify`. Paths
 are conservative and reject all symlinks and sensitive paths, including secret
 example files; sensitive task exceptions will require an explicit later policy.
