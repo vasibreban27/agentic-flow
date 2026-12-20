@@ -1,13 +1,14 @@
 import { FakeAdapter } from '../adapters/fake/index.js';
-import type { Check, Config } from '../core/contracts/schemas.js';
+import type { Check, Config, Plan, State } from '../core/contracts/schemas.js';
 import { configSchema, defaultConfig, idSchema, parseState, planSchema } from '../core/contracts/schemas.js';
 import { executeValidated } from '../core/contracts/execute.js';
-import { confinedPath } from '../core/policy/paths.js';
+import { assertUnprotected, confinedPath } from '../core/policy/paths.js';
 import { validateConfig, validatePlan } from '../core/policy/validate.js';
 import { approve, assertBinding, draftState, hash } from '../core/state/approval.js';
 import { attest } from '../core/state/evidence.js';
 import { runBuild } from '../core/workflow/build.js';
 import { runVerify } from '../core/workflow/verify.js';
+import { complete, reconcile } from '../core/workflow/transitions.js';
 import { runCheck } from '../infrastructure/checks/run-check.js';
 import { saveState } from '../infrastructure/filesystem/journal.js';
 import { JsonStore } from '../infrastructure/filesystem/json-store.js';
@@ -29,6 +30,7 @@ const help = `Agentic Flow M0-M3 foundation
   flow attest <plan-id> <check-id> [--task <task-id>] --confirm
   flow build <plan-id> --provider <fake|claude|codex>
   flow verify <plan-id> [--review --provider <fake|claude|codex>]
+  flow resume <plan-id> [--provider <fake|claude|codex>]
   flow discover
   flow context <plan-id> <task-id>
 
@@ -41,7 +43,7 @@ Verify needs a built plan and manual attestations at HEAD, re-runs every process
 optionally reviews the diff read-only, then completes or blocks. Sensitive plans need --review.
 Discover and context show the project profile and a task's composed prompt; no model is called.
 The fake provider refuses workspace-write access, so a CLI build blocks on the first
-task; resume is not available yet.`;
+task. Resume needs a provider only when more build work or a requested review remains.`;
 
 export interface CliDeps { adapter?: AdapterFactory }
 
@@ -55,7 +57,7 @@ export async function runCli(args: readonly string[], cwd: string, deps: CliDeps
     if (rest.length) throw new Error('doctor takes no arguments');
     return doctor(cwd);
   }
-  if (!['init', 'plan', 'approve', 'status', 'attest', 'build', 'verify', 'discover', 'context'].includes(command)) throw new Error(`Unknown or unavailable command: ${command}`);
+  if (!['init', 'plan', 'approve', 'status', 'attest', 'build', 'verify', 'resume', 'discover', 'context'].includes(command)) throw new Error(`Unknown or unavailable command: ${command}`);
   if ((command === 'init' || command === 'discover') && rest.length) throw new Error(`${command} takes no arguments`);
   let id: string | undefined;
   let goal: string | undefined;
@@ -101,6 +103,12 @@ export async function runCli(args: readonly string[], cwd: string, deps: CliDeps
     }
     if (review !== (provider !== undefined)) throw new Error(usage);
     id = idSchema.parse(planArg);
+  } else if (command === 'resume') {
+    if (rest.length !== 1 && (rest.length !== 3 || rest[1] !== '--provider')) {
+      throw new Error('Usage: flow resume <plan-id> [--provider <id>]');
+    }
+    id = idSchema.parse(rest[0]);
+    if (rest.length === 3) provider = idSchema.parse(rest[2]);
   } else if (command === 'plan') {
     if (rest.length !== 5 || rest[1] !== '--provider' || rest[3] !== '--id') {
       throw new Error('Usage: flow plan <goal> --provider <id> --id <plan-id>');
@@ -157,9 +165,7 @@ export async function runCli(args: readonly string[], cwd: string, deps: CliDeps
     const gitPorts = () => ({ head: () => repository.head(root), changes: () => repository.changes(root) });
     const processCheck = async (checkId: string, check: Check, taskId: string | null, commit: string) =>
       (await runCheck({ root, checkId, check, taskId, commit, now: () => new Date().toISOString(), signal: abort.signal })).record;
-    if (command === 'verify') {
-      const { config, plan, state } = await load();
-      assertBinding(state, plan, config, head);
+    const verify = async (state: State, plan: Plan, config: Config, resuming: boolean) => {
       const adapter = provider === undefined ? undefined : adapterFor(deps, provider, config);
       const reportName = `reports/${planId}-review.json`;
       const result = await runVerify(state, plan, config, {
@@ -169,15 +175,14 @@ export async function runCli(args: readonly string[], cwd: string, deps: CliDeps
           (await composeReviewerContext(root, store, plan, config, current, diff, truncated)).prompt,
         saveReport: async entry => { await store.write(reportName, entry); return `.flow/${reportName}`; },
         save: next => saveState(store, planId, next), now: () => new Date().toISOString(), signal: abort.signal,
-      });
+      }, resuming);
       return {
         status: result.state.status, stop: result.state.stop, evidence: result.state.evidence.length,
         ...(result.review === undefined ? {} : { review: result.review }),
       };
-    }
-    if (command === 'build') {
-      const { config, plan, state } = await load();
-      assertBinding(state, plan, config, head);
+    };
+    const build = async (state: State, plan: Plan, config: Config, resuming: boolean) => {
+      if (provider === undefined) throw new Error('Resume needs --provider to continue build tasks');
       const stored = async (name: string, parse: (input: unknown) => unknown) => {
         try { return hash(parse(await store.read(name))); } catch { return 'unreadable'; }
       };
@@ -187,7 +192,7 @@ export async function runCli(args: readonly string[], cwd: string, deps: CliDeps
           changes: () => repository.changes(root),
           commit: (paths, message) => repository.commit(root, paths, message),
         },
-        adapter: adapterFor(deps, provider ?? 'fake', config), root,
+        adapter: adapterFor(deps, provider, config), root,
         runCheck: processCheck,
         bindings: async () => ({
           planHash: await stored(`plans/${planId}.json`, input => planSchema.parse(input)),
@@ -196,8 +201,49 @@ export async function runCli(args: readonly string[], cwd: string, deps: CliDeps
         isConfined: async file => { try { await confinedPath(root, file); return true; } catch { return false; } },
         compose: async (task, current) => (await composeBuildContext(root, store, plan, config, task, current)).prompt,
         save: next => saveState(store, planId, next), now: () => new Date().toISOString(), signal: abort.signal,
-      });
+      }, resuming);
       return { status: final.status, tasks: final.tasks, stop: final.stop };
+    };
+    if (command === 'verify' || command === 'build') {
+      const { config, plan, state } = await load();
+      assertBinding(state, plan, config, head);
+      return command === 'verify' ? verify(state, plan, config, false) : build(state, plan, config, false);
+    }
+    if (command === 'resume') {
+      const { config, plan } = await load();
+      let { state } = await load();
+      // Check the approved content before considering a Git reconciliation. Only an
+      // exact Flow commit directly after expectedHead can repair the crash window.
+      assertBinding(state, plan, config, state.expectedHead);
+      const recovered = reconcile(state, plan, await repository.observe(root), new Date().toISOString());
+      if (recovered !== state) {
+        const task = state.tasks.find(item => item.status === 'built');
+        const owned = plan.tasks.find(item => item.id === task?.id)?.owns ?? [];
+        const paths = await repository.changedPaths(root, state.expectedHead, recovered.expectedHead);
+        if (paths.length === 0) throw new Error('Reconciliation commit has no changed paths');
+        for (const file of paths) {
+          if (!owned.some(entry => file === entry || file.startsWith(`${entry}/`))) {
+            throw new Error(`Reconciliation refused an out-of-scope path: ${file}`);
+          }
+          assertUnprotected(file);
+          await confinedPath(root, file);
+        }
+        await saveState(store, planId, recovered);
+        state = recovered;
+      }
+      if (state.status === 'complete') return { status: 'complete', tasks: state.tasks, stop: null };
+      if (state.status === 'verified') {
+        state = complete(state, plan, new Date().toISOString());
+        await saveState(store, planId, state);
+        return { status: state.status, tasks: state.tasks, stop: state.stop };
+      }
+      if (state.status === 'draft') throw new Error('Approve the plan before resuming');
+      const stoppedVerify = state.status === 'blocked' && state.stop?.taskId === null
+        && state.tasks.every(task => task.status === 'verified');
+      if (state.status === 'built' || state.status === 'verifying' || stoppedVerify) {
+        return verify(state, plan, config, true);
+      }
+      return build(state, plan, config, true);
     }
     if (command === 'approve') {
       const { config, plan, state } = await load();
