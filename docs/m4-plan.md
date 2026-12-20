@@ -1,0 +1,57 @@
+# M4 handoff: isolated parallel execution and safety
+
+Status: in progress. M3 is the working sequential preview; see
+`docs/m3-manual-test.md` for a disposable manual run and
+`docs/provider-compatibility.md` for the tested provider versions and limits.
+The user explicitly requested M4 on 2026-12-20.
+
+Source of scope: `docs/AGENTIC_FLOW_MVP.md` sections 8, 12 and 14, the M4
+roadmap row, ADR 0004 and the M3 handoff. Keep core provider-neutral and
+deterministic. Use fake providers and disposable repositories for tests.
+
+## Exit gate
+
+Two independent tasks with disjoint owned paths run in separate worktrees,
+integrate deterministically, pass final checks and fast-forward the user's clean
+feature branch only if its recorded HEAD still matches. An overlapping task or
+unexpected change cannot integrate. A failed check, conflict or changed branch
+leaves the user's branch unchanged and retains evidence for recovery. Native
+hook denial and failure behavior must be observed in a disposable project before
+claiming a provider's write mode is ready. `npm run check` passes on Windows and
+Ubuntu; live provider calls require separate approval.
+
+## Slices (one PR each)
+
+1. **Wave selection.** Pick at most two eligible, independent tasks from one
+   checkpoint in plan order. Reject ancestor/descendant, case-ambiguous and
+   Unicode-ambiguous owned paths in the same wave; keep sensitive tasks alone.
+   This is a pure core function. No parallel execution is enabled yet.
+2. **Worktree lifecycle.** Create Flow-owned worktrees outside the primary
+   checkout from a verified base commit. Record their paths and refs. Refuse
+   unexpected existing directories and branch movement; retain failed
+   worktrees. Never install dependencies automatically. Tests use disposable
+   Git repositories, including interrupted creation and cleanup refusal.
+3. **Isolated sequential build.** Route one task through a worktree and recheck
+   scope, refs, bindings and check outputs there. The primary checkout remains
+   untouched while a worker runs. Resolve the linked-root restriction in the
+   adapters only after their native workspace and config gates are verified.
+4. **Integration gate.** Cherry-pick verified task commits in plan order into a
+   temporary integration branch/worktree, run approved final checks, then
+   compare-and-fast-forward the feature branch. Stop with evidence on conflicts,
+   failed checks or changed HEAD; reconcile the Git/state crash window.
+5. **Parallel waves.** Dispatch at most two selected workers in separate
+   worktrees, reserve budgets before calls, checkpoint each result, and
+   integrate in deterministic plan order. Keep parallel mode opt-in. Test
+   overlap, dependency order, one-worker fallback and crash recovery with fake
+   providers.
+6. **Native hook smoke and safety gate.** Verify deny and failure behavior for
+   both installed providers in disposable repos and document the versions and
+   limitations. Do not claim hooks are a sandbox. Enable live parallel write
+   mode only when the native prerequisites and isolated worktree behavior pass.
+
+## Boundaries
+
+No M5 usage summary, MCP enablement or release packaging. No provider-account
+changes, dependency installation, automatic push or production repository smoke.
+Worktrees separate Git directories; native sandbox and permissions remain the
+write-access boundary. Keep failed workspaces until an explicit, checked cleanup.
