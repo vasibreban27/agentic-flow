@@ -182,7 +182,9 @@ export async function runCli(args: readonly string[], cwd: string, deps: CliDeps
       };
     };
     const build = async (state: State, plan: Plan, config: Config, resuming: boolean) => {
-      if (provider === undefined) throw new Error('Resume needs --provider to continue build tasks');
+      if (provider === undefined && state.tasks.some(task => task.status !== 'verified')) {
+        throw new Error('Resume needs --provider to continue build tasks');
+      }
       const stored = async (name: string, parse: (input: unknown) => unknown) => {
         try { return hash(parse(await store.read(name))); } catch { return 'unreadable'; }
       };
@@ -192,7 +194,7 @@ export async function runCli(args: readonly string[], cwd: string, deps: CliDeps
           changes: () => repository.changes(root),
           commit: (paths, message) => repository.commit(root, paths, message),
         },
-        adapter: adapterFor(deps, provider, config), root,
+        adapter: provider === undefined ? new FakeAdapter([]) : adapterFor(deps, provider, config), root,
         runCheck: processCheck,
         bindings: async () => ({
           planHash: await stored(`plans/${planId}.json`, input => planSchema.parse(input)),
@@ -271,7 +273,7 @@ export async function runCli(args: readonly string[], cwd: string, deps: CliDeps
       const context = await composePlanningContext(root, store, config, goal ?? '', planId, head);
       const result = await executeValidated(adapter, {
         runId: planId, taskId: 'plan', role: 'planner', tier: config.routing.planner, cwd: root, prompt: context.prompt,
-        outputSchema: z.toJSONSchema(planSchema), access: 'read-only',
+        outputSchema: z.toJSONSchema(planSchema, { target: 'draft-7' }), access: 'read-only',
         timeoutMs: config.execution.taskTimeoutMinutes * 60_000, allowedMcpServers: [],
       }, planSchema, abort.signal);
       if (result.status !== 'ok') throw new Error(`Planner failed: ${result.status} (${result.errorCode ?? 'no error code'})`);
@@ -295,7 +297,7 @@ export async function runCli(args: readonly string[], cwd: string, deps: CliDeps
     }]);
     const result = await executeValidated(adapter, {
       runId: planId, taskId: 'plan', role: 'planner', tier: config.routing.planner,
-      cwd: root, prompt: goal ?? '', outputSchema: z.toJSONSchema(planSchema),
+      cwd: root, prompt: goal ?? '', outputSchema: z.toJSONSchema(planSchema, { target: 'draft-7' }),
       access: 'read-only', timeoutMs: 1000, allowedMcpServers: [],
     }, planSchema, new AbortController().signal);
     if (result.status !== 'ok') throw new Error(`Fake provider failed: ${result.errorCode ?? result.status}`);

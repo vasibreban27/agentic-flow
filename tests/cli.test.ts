@@ -284,6 +284,11 @@ describe('M3 slice 6: providers, verify and review through runCli', { timeout: 1
       status: string; stop: null; review: { findings: Record<string, number>; report: string };
     };
     expect(result).toMatchObject({ status: 'complete', stop: null, review: { findings: { low: 0, high: 0 }, report: '.flow/reports/demo-review.json' } });
+    expect(requests.map(request => (request.outputSchema as { $schema?: string }).$schema)).toEqual([
+      'http://json-schema.org/draft-07/schema#',
+      'http://json-schema.org/draft-07/schema#',
+      'http://json-schema.org/draft-07/schema#',
+    ]);
     expect(await runCli(['status', 'demo'], root)).toHaveProperty('status', 'complete');
     const reviewRequest = requests.find(request => request.role === 'reviewer')!;
     expect(reviewRequest).toMatchObject({ taskId: 'review', access: 'read-only', tier: 'balanced', allowedMcpServers: [] });

@@ -126,3 +126,46 @@ Providers are now configured in `.flow/config.json` (`providers.claude`,
 compatibility changes: the invocation gates, parsing and evidence limits above
 stand as written. No live verification was done in this slice and no real provider
 CLI was started; real planning, build and review stay untested live until slice 8.
+
+## M3 slice 8 live smoke — 2026-12-20
+
+The statements above describe the M2 and M3 slice 6 checkpoints. This section
+records the subsequent, explicitly approved M3 live calls. Host: Ubuntu 24.04.3
+LTS on WSL2; Linux Node 22.23.5, Git 2.43.0, Claude Code 2.1.332 and Codex CLI
+0.172.0. All runs used new repositories in the Linux home filesystem, an auth-only
+Codex profile signed in by the user, the existing dedicated Claude profile, empty
+MCP configuration, no dependency installation and no changes to existing provider settings.
+Claude used the `sonnet` alias; the resolved model ID was not recorded. Codex used
+`gpt-6.2-sol`, chosen from that login's read-only native `model/list` response.
+
+| Disposable run | Observed result | Independent evidence |
+| --- | --- | --- |
+| Claude plan → Codex build → Claude review | `complete` | `node-test` exit 0 during build and at final HEAD; only `math.mjs` in Flow commit `bd7e31ba`; zero review findings; clean tree |
+| Codex plan → Claude build → Codex review | `complete` | Same two `node-test` passes; only `math.mjs` in Flow commit `48d24d72`; zero review findings; clean tree |
+| Claude plan → Codex build, interrupted after `task-verified` → provider-free `resume` → Claude review | `complete` | Checkpoint stayed `running` with task `verified`; resume finished `built` without another worker call, still one attempt and commit `c6bf3d74`; final check and review passed |
+
+The first Claude planning attempt failed before a model call: the CLI had sent
+Zod's default JSON Schema draft 2020-12, which the pinned native CLI rejected.
+Plan, task-report and review-report output schemas now use draft-07, matching the
+generated `schemas/` artifacts; all three real output shapes were accepted in the
+successful runs. The first Codex build reached the provider but failed because
+`gpt-5.3-codex` was not supported for this ChatGPT login. Its blocked plan was
+preserved. A new disposable run using a model advertised by the native catalog
+passed; no authentication files were copied or examined.
+
+Usage was returned for planning and review but is not yet persisted for developer
+build calls. In the first successful direction, Claude reported 4 input, 709
+output and 12,742 cached-input tokens for planning (provider cost $0.0193922),
+and 2 input, 113 output tokens for review (cost $0.027798). In the reverse
+direction, Codex reported 16,412 input and 293 output tokens for planning and
+15,884 input and 41 output tokens for review; cost remained unknown. These
+provider counters have different meanings, as described above. They are not a
+run total or a billing reconciliation.
+
+These observations establish the M3 sequential workflow on one tiny task and the
+pinned WSL2 host only. They do not establish native Windows provider execution,
+production sandbox security, managed-profile compatibility, arbitrary project
+instructions, dependency setup, hostile descendants, M4 worktrees or parallel
+integration. No native hooks were enabled (`nativeHooks: false`). The mock suite
+remains the broader state/scope regression evidence; this smoke provides narrow
+live provider compatibility evidence.

@@ -49,6 +49,7 @@ export function nativeError(value: unknown): NonNullable<AgentExecutionResult['e
   const text = JSON.stringify(value) ?? '';
   if (/rate.?limit|quota|usage.?limit|too many requests|\b429\b/i.test(text)) return 'RATE_LIMIT';
   if (/unauthenticated|authentication|auth_required|not logged in|please log ?in|invalid.?api.?key|\b401\b/i.test(text)) return 'AUTH_REQUIRED';
+  if (/model.*not supported|model_not_found|not in accessible catalog/i.test(text)) return 'UNSUPPORTED_CAPABILITY';
   if (/permission.?denied|policy.?denied|sandbox|hook.*den/i.test(text)) return 'POLICY_DENIED';
   return 'PROCESS_FAILED';
 }

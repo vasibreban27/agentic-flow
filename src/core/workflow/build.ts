@@ -116,7 +116,7 @@ export async function runBuild(state: State, plan: Plan, config: Config, ports: 
 
     const result = await executeValidated(ports.adapter, {
       runId: plan.id, taskId, role: task.role, tier: task.tier, cwd: ports.root, prompt: await ports.compose(task, current),
-      outputSchema: z.toJSONSchema(taskReportSchema) as Record<string, unknown>, access: 'workspace-write',
+      outputSchema: z.toJSONSchema(taskReportSchema, { target: 'draft-7' }) as Record<string, unknown>, access: 'workspace-write',
       timeoutMs: config.execution.taskTimeoutMinutes * 60_000, allowedMcpServers: [],
     }, taskReportSchema, ports.signal);
     if (result.status !== 'ok') {
