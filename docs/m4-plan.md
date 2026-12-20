@@ -1,6 +1,6 @@
 # M4 handoff: isolated parallel execution and safety
 
-Status: slices 1–3 implemented, integration pending. The CLI still runs the M3
+Status: slices 1–4 implemented as internal components. The CLI still runs the M3
 sequential workflow in the primary checkout. M3 is the working preview; see
 `docs/m3-manual-test.md` for a disposable manual run and
 `docs/provider-compatibility.md` for the tested provider versions and limits.
@@ -77,3 +77,22 @@ stays unchanged; out-of-scope changes, changed bindings and a moved feature
 branch block. The worktree commit is retained for the integration gate in the
 next slice. The CLI does not dispatch isolated tasks yet, and real provider
 adapters still reject linked Git roots pending the native safety smoke.
+
+## Slice 4 evidence and limit
+
+`prepareIntegration` validates clean worker commits, task scopes and passing
+worker evidence, then cherry-picks in plan order inside a separate Flow worktree.
+It runs the approved process checks there and saves a checkpoint after each
+integration commit and check. `fastForwardIntegration` verifies the ready
+checkpoint, feature branch, HEAD, clean state and path collisions before asking
+Git for a fast-forward. A saved ready checkpoint can reconcile a fast-forward
+that happened before its completion write. A saved integrating checkpoint can
+reconcile one cherry-pick that happened before its write. Failures retain the
+integration worktree and leave the feature branch unchanged when detected
+before the fast-forward. Tests cover success, failed checks, moved HEAD, an
+ignored local file collision and both crash windows with disposable repositories.
+
+This gate is not wired to the CLI or the workflow state journal yet. The
+checkpoint is written by a caller-supplied persistence port; the integration
+tests use the atomic JSON store. The parallel dispatcher and native linked-root
+provider checks remain in later M4 slices.
