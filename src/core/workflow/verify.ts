@@ -4,7 +4,7 @@ import { executeValidated } from '../contracts/execute.js';
 import { reviewReportSchema } from '../contracts/schemas.js';
 import type { Check, Config, Plan, State, StopReason, Usage, evidenceRecordSchema } from '../contracts/schemas.js';
 import { findAttestation } from '../state/evidence.js';
-import { block, complete, startVerify, verifyPassed } from './transitions.js';
+import { block, complete, resumeVerify, startVerify, verifyPassed } from './transitions.js';
 
 type EvidenceRecord = z.infer<typeof evidenceRecordSchema>;
 type ReviewReport = z.infer<typeof reviewReportSchema>;
@@ -46,8 +46,12 @@ function checkOf(config: Config, id: string): Check {
 }
 const isProcess = (check: Check): boolean => 'executable' in check;
 
-async function assertPreconditions(state: State, plan: Plan, config: Config, ports: VerifyPorts): Promise<string> {
-  if (state.status !== 'built') throw new Error(`Verify starts only from a built plan (plan is ${state.status})`);
+async function assertPreconditions(state: State, plan: Plan, config: Config, ports: VerifyPorts, resume: boolean): Promise<string> {
+  const stopped = resume && state.status === 'blocked' && state.stop?.reason === 'blocked'
+    && state.stop.taskId === null && state.tasks.every(task => task.status === 'verified');
+  if (state.status !== 'built' && !(resume && state.status === 'verifying') && !stopped) {
+    throw new Error(`Verify starts only from a built plan (plan is ${state.status})`);
+  }
   const head = await ports.git.head();
   if (head !== state.expectedHead) throw new Error('HEAD does not match the commit Flow expects; run reconciliation');
   const dirty = await ports.git.changes();
@@ -71,10 +75,16 @@ async function assertPreconditions(state: State, plan: Plan, config: Config, por
   return head;
 }
 
-export async function runVerify(state: State, plan: Plan, config: Config, ports: VerifyPorts): Promise<VerifyResult> {
-  const head = await assertPreconditions(state, plan, config, ports);
-  let current = startVerify(state, plan, ports.now());
-  await ports.save(current);
+export async function runVerify(state: State, plan: Plan, config: Config, ports: VerifyPorts, resume = false): Promise<VerifyResult> {
+  const head = await assertPreconditions(state, plan, config, ports, resume);
+  let current = state;
+  if (current.status === 'built') {
+    current = startVerify(current, plan, ports.now());
+    await ports.save(current);
+  } else if (current.status === 'blocked') {
+    current = resumeVerify(current, plan, ports.now());
+    await ports.save(current);
+  }
 
   const stop = async (reason: StopReason, detail: string, review?: VerifyResult['review']): Promise<VerifyResult> => {
     current = block(current, plan, { reason, taskId: null, detail: cap(detail) }, ports.now());
@@ -96,6 +106,8 @@ export async function runVerify(state: State, plan: Plan, config: Config, ports:
   for (const task of plan.tasks) {
     for (const checkId of task.checks) {
       if (isProcess(checkOf(config, checkId))) continue;
+      if (current.evidence.some(record => record.checkId === checkId && record.taskId === task.id
+        && record.commit === head && record.type === 'manual' && record.outcome === 'pass')) continue;
       await append({
         checkId, taskId: task.id, type: 'manual', outcome: 'pass', exitCode: null, metricValue: null,
         commit: head, recordedAt: ports.now(),
@@ -110,6 +122,8 @@ export async function runVerify(state: State, plan: Plan, config: Config, ports:
       const check = checkOf(config, checkId);
       if (!isProcess(check) || seen.has(checkId)) continue;
       seen.add(checkId);
+      if (current.evidence.some(record => record.checkId === checkId && record.taskId === null
+        && record.commit === head && record.outcome === 'pass')) continue;
       const record = await ports.runCheck(checkId, check, null, head);
       await append(record);
       if (record.outcome !== 'pass') return stop('blocked', `Final check ${checkId} ${record.outcome}`);

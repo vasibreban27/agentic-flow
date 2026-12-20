@@ -164,7 +164,7 @@ describe('runBuild with real Git', { timeout: 180_000 }, () => {
       const draft = draftState(h.plan, h.config, testNow);
       await expect(runBuild(draft, h.plan, h.config, h.ports(worker(async () => undefined)))).rejects.toThrow('approved');
       await expect(runBuild({ ...h.state, status: 'blocked' }, h.plan, h.config, h.ports(worker(async () => undefined))))
-        .rejects.toThrow('slice 7');
+        .rejects.toThrow('flow resume');
     });
     it('refuses unsupported task kinds', async () => {
       const first = samplePlan().tasks[0]!;

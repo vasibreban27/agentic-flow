@@ -70,6 +70,13 @@ export async function diff(root: string, base: string, tip: string, maxBytes: nu
   return { text: result.stdout, truncated: false };
 }
 
+// --no-renames makes both sides of a rename visible as delete/add paths.
+export async function changedPaths(root: string, base: string, tip: string): Promise<string[]> {
+  const output = await git(root, ['diff', '--name-only', '-z', '--no-renames',
+    commitSchema.parse(base), commitSchema.parse(tip), '--'], { env: literal });
+  return output.split('\0').filter(Boolean).sort();
+}
+
 export async function commit(root: string, paths: readonly string[], message: string): Promise<string> {
   if (paths.length === 0) throw new Error('Nothing to commit');
   await git(root, ['add', '-A', '--', ...paths], { env: literal });

@@ -4,9 +4,10 @@ A local-first, provider-agnostic software engineering toolkit. Deterministic cod
 will own execution, approval and evidence; existing coding-agent CLIs will supply
 reasoning. Target projects can use any language or framework.
 
-This repository implements the **M0–M2 foundation and provider adapters**. The current `plan`
-command returns a deterministic demonstration fixture; it does not plan or
-implement real work. No model is invoked by any implemented command.
+This repository implements the **M0–M2 foundation and M3 slices 1–7**. Real `plan`,
+`build`, `verify` and `resume` are available through configured providers, but no
+end-to-end live provider smoke has been recorded. The fake provider is a deterministic
+planning fixture and cannot write task files.
 
 ## Development
 
@@ -43,14 +44,13 @@ Use an absolute Windows path instead when running PowerShell. `init` writes only
 Flow-owned artifacts. Its `.flow/.gitignore` ignores all Flow artifacts, including
 itself; existing project instructions, ignore files and provider settings are preserved.
 MCP servers are empty by default, and the only check is the manual `human-review`. The fake fixture owns `example.txt`
-but never creates or edits it. Approval grants no execution capability in M1.
+but never creates or edits it. Approval is required before any build.
 Each plan also has an append-only journal, `.flow/state/<id>.jsonl`, with one event per state change.
 
 `flow attest <plan-id> <check-id> [--task <task-id>] --confirm` records that a person
 completed every item of a manual check's checklist. It needs an approved plan and
 `--confirm`, and binds the record to the plan hash and the current HEAD, so a new
-commit invalidates it. No CLI command runs process checks yet; the library function
-that does is used by later workflow slices.
+commit invalidates it. Build and verify run approved process checks.
 
 `flow build <plan-id> --provider <id>` runs an approved plan's `implement`, `docs` and
 `experiment` tasks one at a time. It refuses an unapproved or changed plan, a dirty
@@ -100,6 +100,14 @@ inspects the plan diff (capped at 256 KiB); `high` and `critical` findings block
 ones are kept in `.flow/reports/<plan-id>-review.json`. `--review` is required when any
 task is `sensitive`.
 
+`flow resume <plan-id> [--provider <id>]` uses the saved checkpoint. It skips verified
+tasks, retries an unverified task only when the working tree is clean and its attempt
+limit allows it, and reconciles a Flow commit left between Git and the state write.
+It then continues build or final verification. Supply `--provider` when build work or
+a review remains. A changed HEAD, dirty worktree, scope or decision stop requires
+inspection; resume never clears those automatically. Manual attestations are still
+required at the current HEAD before final verification.
+
 Plan IDs are unique; rerunning with the same ID fails. Approval binds the validated
 plan, complete configuration and current base commit. Changes invalidate status
 and approval: create a new draft with a new ID after review. This is a local
@@ -112,7 +120,7 @@ Errors go to stderr with nonzero exit status; commands otherwise print JSON.
 JSON replacement uses same-directory private temporary files and rename. A crash
 before rename leaves the previous snapshot; abandoned `*.tmp` files are ignored.
 A crash between plan and draft writes leaves an incomplete draft, which fails
-closed and reserves that plan ID. Use a new ID; recovery/resume automation is M3.
+closed and reserves that plan ID. Use a new ID for an incomplete draft.
 State is written before its journal event, so a crash can leave the journal one event
 behind; the next state save repairs it, a torn last journal line is discarded, and any
 other journal corruption fails closed. `flow status` never repairs.
@@ -123,7 +131,7 @@ stored PID and artifacts, and remove only that lock manually. Never remove an
 active lock. No automatic stale-lock guessing or JSON repair is provided.
 
 Real adapters are constructed by the CLI only from `providers` in the config and have
-not run live. No scheduler, worktrees, resume, hook installation or MCP integration
+not run live. No parallel scheduler, worktrees, hook installation or MCP integration
 is implemented. Process checks run only inside `build` and `verify`. Paths
 are conservative and reject all symlinks and sensitive paths, including secret
 example files; sensitive task exceptions will require an explicit later policy.
@@ -154,8 +162,8 @@ real Flow execution.
 
 `ClaudeAdapter` and `CodexAdapter` use the neutral `ProviderAdapter` contract with
 an injectable process-runner function. Callers supply absolute native executable,
-home/configuration paths and explicit model IDs per tier. No provider is registered
-in the CLI yet. `executeValidated` validates the envelope and expected Zod output;
+home/configuration paths and explicit model IDs per tier. The CLI constructs an
+adapter only when a configured provider is requested. `executeValidated` validates the envelope and expected Zod output;
 semantic plan/path validation still follows before persistence.
 
 Support is deliberately narrow: pinned Linux versions, no MCP, no unknown settings

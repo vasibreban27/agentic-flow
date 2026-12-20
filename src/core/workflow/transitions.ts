@@ -88,6 +88,14 @@ export function resumeRun(state: State, plan: Plan, options: { approvedRecovery:
   return step(state, plan, now, 'resume-run', { status: 'running', stop: null }, state.stop?.taskId ?? null);
 }
 
+export function resumeVerify(state: State, plan: Plan, now: string): State {
+  requireStatus('resume-run', state, ['blocked']);
+  if (state.stop?.reason !== 'blocked' || state.stop.taskId !== null || state.tasks.some(task => task.status !== 'verified')) {
+    fail('resume-run', state, null, 'verification recovery needs a blocked final check and verified tasks');
+  }
+  return step(state, plan, now, 'resume-run', { status: 'verifying', stop: null }, null);
+}
+
 function blockWith(
   state: State, plan: Plan, now: string, input: { reason: StopReason; taskId: string | null; detail: string },
 ): State {

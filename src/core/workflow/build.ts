@@ -4,7 +4,7 @@ import { executeValidated } from '../contracts/execute.js';
 import { taskReportSchema } from '../contracts/schemas.js';
 import type { Check, Config, Plan, State, StopReason, evidenceRecordSchema } from '../contracts/schemas.js';
 import { assertUnprotected } from '../policy/paths.js';
-import { block, finishBuild, nextTask, startRun, startTask, taskBuilt, taskVerified } from './transitions.js';
+import { block, finishBuild, nextTask, resumeRun, startRun, startTask, taskBuilt, taskVerified } from './transitions.js';
 
 type EvidenceRecord = z.infer<typeof evidenceRecordSchema>;
 type PlanTask = Plan['tasks'][number];
@@ -47,9 +47,18 @@ function message(plan: Plan, task: PlanTask): string {
   return `flow(${plan.id}/${task.id}): ${title}\n\nFlow-Plan: ${plan.id}\nFlow-Task: ${task.id}`;
 }
 
-async function assertPreconditions(state: State, plan: Plan, config: Config, ports: BuildPorts): Promise<void> {
-  if (state.status !== 'approved') {
-    throw new Error(`Build starts only from an approved plan (plan is ${state.status}); resume arrives in slice 7`);
+async function assertPreconditions(state: State, plan: Plan, config: Config, ports: BuildPorts, resume: boolean): Promise<void> {
+  if (!resume && state.status !== 'approved') {
+    throw new Error(`Build starts only from an approved plan (plan is ${state.status}); use flow resume to continue`);
+  }
+  if (resume && state.status !== 'approved' && state.status !== 'running' && state.status !== 'blocked') {
+    throw new Error(`Cannot resume build from ${state.status}`);
+  }
+  if (resume && state.status === 'blocked' && state.stop?.reason !== 'blocked') {
+    throw new Error(`A ${state.stop?.reason ?? 'unknown'} stop needs a reviewed recovery; no task was resumed`);
+  }
+  if (resume && state.tasks.some(task => task.status !== 'verified' && task.attempts >= config.execution.maxAttemptsPerTask)) {
+    throw new Error('Task attempt limit reached; no task was resumed');
   }
   const unsupported = plan.tasks.filter(task => !buildableKinds.has(task.kind));
   if (unsupported.length > 0) {
@@ -60,13 +69,32 @@ async function assertPreconditions(state: State, plan: Plan, config: Config, por
   if (config.branches.protected.includes(branch)) throw new Error(`Build refuses the protected branch ${branch}`);
   const dirty = await ports.git.changes();
   if (dirty.length > 0) throw new Error(`Build needs a clean working tree; found ${dirty.length} changed path(s)`);
-  if (await ports.git.head() !== plan.baseCommit) throw new Error('HEAD is not the plan base commit; create a new draft');
+  if (await ports.git.head() !== (resume ? state.expectedHead : plan.baseCommit)) {
+    throw new Error(resume ? 'HEAD does not match the checkpoint' : 'HEAD is not the plan base commit; create a new draft');
+  }
 }
 
-export async function runBuild(state: State, plan: Plan, config: Config, ports: BuildPorts): Promise<State> {
-  await assertPreconditions(state, plan, config, ports);
-  let current = startRun(state, plan, ports.now());
-  await ports.save(current);
+export async function runBuild(state: State, plan: Plan, config: Config, ports: BuildPorts, resume = false): Promise<State> {
+  await assertPreconditions(state, plan, config, ports, resume);
+  let current = state;
+  if (current.status === 'approved') {
+    current = startRun(current, plan, ports.now());
+    await ports.save(current);
+  } else if (current.status === 'blocked') {
+    current = resumeRun(current, plan, { approvedRecovery: false }, ports.now());
+    await ports.save(current);
+  } else {
+    const active = current.tasks.find(task => task.status === 'running' || task.status === 'built');
+    if (active?.status === 'built') {
+      throw new Error(`Task ${active.id} was built but has no matching Flow commit; inspect the worktree before recovery`);
+    }
+    if (active?.status === 'running') {
+      current = block(current, plan, { reason: 'blocked', taskId: active.id, detail: 'Interrupted before the task was verified; retrying the unverified task' }, ports.now());
+      await ports.save(current);
+      current = resumeRun(current, plan, { approvedRecovery: false }, ports.now());
+      await ports.save(current);
+    }
+  }
 
   const stop = async (reason: StopReason, taskId: string, detail: string): Promise<State> => {
     current = block(current, plan, { reason, taskId, detail: cap(detail) }, ports.now());
