@@ -1,6 +1,6 @@
 # M4 handoff: isolated parallel execution and safety
 
-Status: slices 1–2 implemented, integration pending. The CLI still runs the M3
+Status: slices 1–3 implemented, integration pending. The CLI still runs the M3
 sequential workflow in the primary checkout. M3 is the working preview; see
 `docs/m3-manual-test.md` for a disposable manual run and
 `docs/provider-compatibility.md` for the tested provider versions and limits.
@@ -66,3 +66,14 @@ verifies Git's common directory. Release refuses dirty, attached or unexpected
 HEAD worktrees, including ignored files. This infrastructure is not wired to
 `flow build` yet. Worktree setup is limited to the existing repository contents;
 no dependency setup or provider call is attempted.
+
+## Slice 3 evidence and limit
+
+`executeTask` now contains the shared task invocation, scope checks, approved
+checks and Flow-owned commit used by M3. `runIsolatedTask` uses that same path
+with an approved checkpoint and a recorded detached worktree. Fake-provider
+tests show the task and check run in that worktree while the feature checkout
+stays unchanged; out-of-scope changes, changed bindings and a moved feature
+branch block. The worktree commit is retained for the integration gate in the
+next slice. The CLI does not dispatch isolated tasks yet, and real provider
+adapters still reject linked Git roots pending the native safety smoke.
