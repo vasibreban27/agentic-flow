@@ -1,6 +1,7 @@
 # M4 handoff: isolated parallel execution and safety
 
-Status: in progress. M3 is the working sequential preview; see
+Status: slices 1–2 implemented, integration pending. The CLI still runs the M3
+sequential workflow in the primary checkout. M3 is the working preview; see
 `docs/m3-manual-test.md` for a disposable manual run and
 `docs/provider-compatibility.md` for the tested provider versions and limits.
 The user explicitly requested M4 on 2026-12-20.
@@ -55,3 +56,13 @@ No M5 usage summary, MCP enablement or release packaging. No provider-account
 changes, dependency installation, automatic push or production repository smoke.
 Worktrees separate Git directories; native sandbox and permissions remain the
 write-access boundary. Keep failed workspaces until an explicit, checked cleanup.
+
+## Slice 2 evidence and limit
+
+`createWorkerWorktree` records a lease manifest in a private temporary directory
+before asking Git to create a detached worktree. It checks the feature branch,
+HEAD and clean primary checkout, and retains the lease on failure. Inspection
+verifies Git's common directory. Release refuses dirty, attached or unexpected
+HEAD worktrees, including ignored files. This infrastructure is not wired to
+`flow build` yet. Worktree setup is limited to the existing repository contents;
+no dependency setup or provider call is attempted.
