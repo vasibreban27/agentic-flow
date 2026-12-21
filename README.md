@@ -71,8 +71,8 @@ the plan, then run `flow build <plan-id> --provider <id> --parallel 2`. This is 
 explicit opt-in: Flow selects at most two nonoverlapping tasks, runs them in
 separate detached worktrees, saves each result, cherry-picks verified commits
 in plan order into an integration worktree, reruns approved checks there, and
-fast-forwards the clean feature branch only if its HEAD still matches. Failed or
-interrupted worktrees remain for inspection. Use `flow resume <plan-id>
+fast-forwards the clean feature branch only if its HEAD still matches. Worktrees
+remain for inspection; `flow clean` lists them and removes finished ones. Use `flow resume <plan-id>
 --provider <id> --parallel 2` for a saved wave; an interrupted worker call is
 never repeated automatically. The pinned Linux adapters recheck native sandbox
 and configuration prerequisites in each linked root. Native Windows provider
@@ -95,7 +95,8 @@ calls a model; repository text in the prompt is redacted and marked as untrusted
 
 `plan`, `build` and `verify --review` also accept `--provider claude` or `--provider codex`.
 Each provider runs only from settings in `.flow/config.json`; Flow never guesses a
-path or a model name. Add a `providers` object (absolute paths, one model per tier):
+path or a model name. Add them with `flow configure provider`, or by hand (absolute
+paths, one model per tier), then run `flow doctor`:
 
 ```json
 "providers": {

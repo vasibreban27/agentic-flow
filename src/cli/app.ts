@@ -19,10 +19,14 @@ import { JsonStore } from '../infrastructure/filesystem/json-store.js';
 import { discover } from '../infrastructure/discovery/scan.js';
 import { readReviewDiff } from '../infrastructure/git/review-diff.js';
 import * as repository from '../infrastructure/git/repository.js';
+import { cleanWorktrees } from '../infrastructure/git/cleanup.js';
+import type { WorkerWorktree } from '../infrastructure/git/worktrees.js';
 import { runParallelWave } from '../infrastructure/git/parallel-wave.js';
 import type { WaveCheckpoint } from '../infrastructure/git/parallel-wave.js';
 import { composeBuildContext, composeDiffReviewerContext, composePlanningContext, composeReviewerContext } from './context.js';
+import { parseConfigure } from './configure.js';
 import { doctor } from './doctor.js';
+import { providerReadiness } from './readiness.js';
 import { headCommit, repositoryRoot } from './git.js';
 import { createAdapter } from './providers.js';
 import type { AdapterFactory } from './providers.js';
@@ -31,6 +35,8 @@ import { z } from 'zod';
 const help = `Agentic Flow
   flow doctor
   flow init
+  flow configure provider <claude|codex> --executable <path> --config-directory <path> --model <name> [--home <path>]
+  flow configure check <check-id> [--timeout <seconds>] -- <executable> [argument...]
   flow plan <goal> --provider <fake|claude|codex> --id <plan-id>
   flow debug <problem> --provider <claude|codex> --id <plan-id>
   flow refactor <goal> --provider <claude|codex> --id <plan-id>
@@ -42,9 +48,12 @@ const help = `Agentic Flow
   flow build <plan-id> --provider <fake|claude|codex> [--parallel 2]
   flow verify <plan-id> [--review --provider <fake|claude|codex>]
   flow resume <plan-id> [--provider <fake|claude|codex>] [--parallel 2]
+  flow clean [--confirm]
   flow discover
   flow context <plan-id> <task-id>
 
+Doctor explains whether the configured providers can run here; it calls no model.
+Configure adds one provider or process check and never replaces an entry.
 Debug creates a one-task bugfix plan with a regression test; refactor creates at most 4 tasks
 that keep behavior. Both need a process check and use the same approve, build and verify steps.
 Review reads tracked changes against HEAD, or this branch since --base, and needs no plan.
@@ -57,6 +66,8 @@ an approved maxParallel=2 configuration. Parallel workers use separate worktrees
 Verify needs a built plan and manual attestations at HEAD, re-runs every process check,
 optionally reviews the diff read-only, then completes or blocks. Sensitive plans need --review.
 Build, verify and resume exit with 2 when the plan is blocked; any error exits with 1.
+Clean lists finished parallel worktrees; --confirm removes those whose commits are on their
+branch, with the ignored files listed. Unfinished, changed or unknown worktrees are kept.
 Usage lists every recorded provider call; unknown values are null and never estimated.
 Discover and context show the project profile and a task's composed prompt; no model is called.
 The fake provider refuses workspace-write access, so a CLI build blocks on the first
@@ -72,9 +83,9 @@ export async function runCli(args: readonly string[], cwd: string, deps: CliDeps
   }
   if (command === 'doctor') {
     if (rest.length) throw new Error('doctor takes no arguments');
-    return doctor(cwd);
+    return doctor(cwd, undefined, await configuredProviders(cwd, deps));
   }
-  if (!['init', 'plan', 'debug', 'refactor', 'review', 'approve', 'status', 'usage', 'attest', 'build', 'verify', 'resume', 'discover', 'context'].includes(command)) throw new Error(`Unknown or unavailable command: ${command}`);
+  if (!['init', 'configure', 'clean', 'plan', 'debug', 'refactor', 'review', 'approve', 'status', 'usage', 'attest', 'build', 'verify', 'resume', 'discover', 'context'].includes(command)) throw new Error(`Unknown or unavailable command: ${command}`);
   if ((command === 'init' || command === 'discover') && rest.length) throw new Error(`${command} takes no arguments`);
   let id: string | undefined;
   let goal: string | undefined;
@@ -85,7 +96,10 @@ export async function runCli(args: readonly string[], cwd: string, deps: CliDeps
   let baseRef: string | undefined;
   const mode = command === 'debug' || command === 'refactor' ? command : 'plan';
   let parallel = false;
-  if (command === 'attest') {
+  const change = command === 'configure' ? parseConfigure(rest) : undefined;
+  if (command === 'clean') {
+    if (rest.length > 1 || (rest.length === 1 && rest[0] !== '--confirm')) throw new Error('Usage: flow clean [--confirm]');
+  } else if (command === 'attest') {
     const usage = 'Usage: flow attest <plan-id> <check-id> [--task <task-id>] --confirm';
     const [planArg, checkArg, ...options] = rest;
     if (planArg === undefined || checkArg === undefined) throw new Error(usage);
@@ -152,7 +166,7 @@ export async function runCli(args: readonly string[], cwd: string, deps: CliDeps
     goal = rest[0];
     provider = idSchema.parse(rest[2]);
     id = idSchema.parse(rest[4]);
-  } else if (command !== 'init' && command !== 'discover') {
+  } else if (command !== 'init' && command !== 'configure' && command !== 'discover') {
     if (rest.length !== 1) throw new Error(`Usage: flow ${command} <plan-id>`);
     id = idSchema.parse(rest[0]);
   }
@@ -171,6 +185,16 @@ export async function runCli(args: readonly string[], cwd: string, deps: CliDeps
     // Writes only the disposable discovery cache, inside an initialized .flow.
     if (!await store.exists('config.json')) throw new Error('Flow is not initialized; run flow init first');
     return store.locked(() => discover(root, store));
+  }
+  if (change !== undefined || command === 'clean') {
+    if (!await store.exists('config.json')) throw new Error('Flow is not initialized; run flow init first');
+    if (command === 'clean') return store.locked(() => cleanWorktrees(root, lease => isActiveLease(store, lease), rest.length === 1));
+    return store.locked(async () => {
+      const current = await validateConfig(await store.read('config.json'), root);
+      const next = await validateConfig(change!.apply(current), root);
+      await store.write('config.json', next);
+      return { configured: change!.target, note: 'Plans approved before this change need a new plan id' };
+    });
   }
   if (id === undefined) throw new Error('Missing plan id');
   const planId = id;
@@ -451,6 +475,27 @@ export async function runCli(args: readonly string[], cwd: string, deps: CliDeps
     await saveState(store, planId, state);
     return { demonstration: true, plan, state, usage: result.usage };
   });
+}
+
+// A wave still needs its worktrees until its result is in the plan state. Anything unreadable counts as active.
+async function isActiveLease(store: JsonStore, lease: WorkerWorktree): Promise<boolean> {
+  const name = `waves/${lease.runId}.json`;
+  if (!await store.exists(name)) return false;
+  try {
+    const wave = await store.read(name) as WaveCheckpoint;
+    const leases = [...wave.workers.map(worker => worker.lease), ...(wave.integration === null ? [] : [wave.integration.lease])];
+    if (!leases.some(item => item.leaseDir === lease.leaseDir)) return wave.status !== 'complete';
+    return wave.status !== 'complete' || parseState(await store.read(`state/${lease.runId}.json`)).expectedHead === wave.baseCommit;
+  } catch { return true; }
+}
+
+async function configuredProviders(cwd: string, deps: CliDeps) {
+  const root = await repositoryRoot(cwd).catch(() => null);
+  if (root === null) return null;
+  const store = new JsonStore(root);
+  if (!await store.exists('config.json')) return null;
+  const config = await validateConfig(await store.read('config.json'), root);
+  return providerReadiness(root, config, id => adapterFor(deps, id, config));
 }
 
 function adapterFor(deps: CliDeps, id: string, config: Config) {

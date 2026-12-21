@@ -1,0 +1,39 @@
+import path from 'node:path';
+import { claudeConfiguration, claudeVersion } from '../adapters/claude/index.js';
+import { codexConfiguration, codexVersion } from '../adapters/codex/index.js';
+import { configurationExists, projectHasConfiguration } from '../adapters/shared.js';
+import type { ProviderAdapter } from '../core/contracts/adapter.js';
+import type { Config } from '../core/contracts/schemas.js';
+
+const known = {
+  claude: { ...claudeConfiguration, version: claudeVersion },
+  codex: { ...codexConfiguration, version: codexVersion },
+};
+
+export interface ProviderReadiness { id: string; ready: boolean; reasons: string[] }
+
+// Explains the adapters' own readiness gate. It starts no model and reads no
+// provider file; the adapter still decides again before every call.
+export async function providerReadiness(
+  root: string, config: Config, adapterFor: (id: string) => ProviderAdapter,
+): Promise<ProviderReadiness[]> {
+  const found: ProviderReadiness[] = [];
+  for (const id of ['claude', 'codex'] as const) {
+    const settings = config.providers?.[id];
+    if (settings === undefined) continue;
+    const { account, project, version } = known[id];
+    const reasons: string[] = [];
+    if (!await configurationExists(settings.executable)) reasons.push('The executable does not exist');
+    if (!await configurationExists(settings.configDirectory)) reasons.push('The config directory does not exist; create it and sign in with the provider CLI');
+    if (await configurationExists(path.join(settings.configDirectory, account))) reasons.push(`The config directory contains ${account}, which Flow does not support`);
+    if (await projectHasConfiguration(root, project)) reasons.push(`The project contains ${project.join(' or ')}, which Flow does not support`);
+    let ready = false;
+    try {
+      const capabilities = await adapterFor(id).probe();
+      ready = capabilities.structuredOutput && capabilities.readOnlyMode && capabilities.workspaceSandbox;
+      if (!ready && reasons.length === 0) reasons.push(`The native check failed: Flow needs exactly version ${version} and a working sandbox`);
+    } catch (error) { reasons.push(error instanceof Error ? error.message : String(error)); }
+    found.push({ id, ready: ready && reasons.length === 0, reasons });
+  }
+  return found;
+}

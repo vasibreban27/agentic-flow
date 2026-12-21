@@ -61,6 +61,16 @@ hooks directory, including one set through `core.hooksPath`.
   changes during the call, no report is stored. It reports findings and changes no
   plan state.
 
-## Not in M5
+## After M5
 
-Cleanup of retained worktrees; native Windows provider execution; packaging.
+Requested by the user on 2026-12-21:
+
+- `flow clean` removes worktrees only for the current repository, only with
+  `--confirm`, and only when every commit is on the feature branch by patch. A wave
+  whose result is not in the plan state keeps its worktrees. Leases whose repository
+  is gone are listed as `orphaned` and never removed.
+- `flow configure` adds one provider or process check; `flow doctor` explains what
+  blocks a configured provider. Neither calls a model.
+- `npm pack` produces an installable package. Nothing is published.
+
+Still open: MCP (ADR 0005) and native Windows provider execution.

@@ -6,12 +6,14 @@
   "description": "Local-first, provider-agnostic engineering workflow foundation",
   "engines": { "node": ">=22.13.0" },
   "bin": { "flow": "dist/cli/index.js" },
+  "files": ["dist", "agents", "skills"],
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "test": "vitest run",
     "check": "npm run lint && npm run typecheck && npm test && npm run build",
+    "prepack": "npm run build",
     "schemas": "npm run build && node dist/cli/schemas.js"
   },
   "dependencies": { "zod": "4.1.13" },

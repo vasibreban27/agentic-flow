@@ -7,6 +7,8 @@ import type { RuntimeOptions } from '../shared.js';
 import { parseClaude } from './parser.js';
 
 export const claudeVersion = '2.1.332';
+// Existing provider configuration that blocks a run: per account and per project.
+export const claudeConfiguration = { account: 'settings.json', project: ['.claude/settings.json', '.claude/settings.local.json'] };
 export function claudeArguments(request: AgentRequest, options: RuntimeOptions): string[] {
   const readOnly = request.access === 'read-only';
   const settings = {
@@ -42,8 +44,8 @@ export class ClaudeAdapter implements ProviderAdapter {
   private async ready(cwd: string, signal?: AbortSignal, checkProject = true) {
     if (process.platform !== 'linux') return false;
     if (await configurationExists('/etc/claude-code/managed-mcp.json')
-      || await configurationExists(path.join(this.options.configDirectory, 'settings.json'))
-      || (checkProject && await projectHasConfiguration(cwd, ['.claude/settings.json', '.claude/settings.local.json']))) return false;
+      || await configurationExists(path.join(this.options.configDirectory, claudeConfiguration.account))
+      || (checkProject && await projectHasConfiguration(cwd, claudeConfiguration.project))) return false;
     const context = this.context(cwd, signal);
     const version = await this.runner({ ...context, args: ['--version'] });
     requireReadyProcess(version);

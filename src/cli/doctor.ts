@@ -1,6 +1,8 @@
 import { runProcess } from '../infrastructure/process/runner.js';
+import type { ProviderReadiness } from './readiness.js';
 
-export async function doctor(cwd: string, runner = runProcess) {
+// `configured` describes the current repository; null when it has no Flow configuration.
+export async function doctor(cwd: string, runner = runProcess, configured: ProviderReadiness[] | null = null) {
   const definitions = [
     { id: 'git', executable: 'git', args: ['--version'], flags: [] },
     { id: 'claude', executable: 'claude', args: ['--help'], flags: ['--json-schema', '--permission-mode', '--strict-mcp-config'] },
@@ -23,12 +25,12 @@ export async function doctor(cwd: string, runner = runProcess) {
   return {
     schemaVersion: 1, node: process.versions.node, platform: process.platform,
     nodeSupported: Number(process.versions.node.split('.')[0]) >= 22,
-    probes, liveExecutionEnabled: false,
+    probes, configured, liveExecutionEnabled: configured?.some(provider => provider.ready) ?? false,
     limitations: [
-      'M1 supports fake planning only. Help flags are advertisements, not verified capabilities.',
-      'Authentication, structured responses, sandbox enforcement, hook denial/failure and MCP isolation are unverified.',
-      'Provider execution requires later milestones and explicitly approved disposable smoke tests.',
-      ...(process.platform === 'win32' ? ['WSL2 is the first target; Windows process-tree cleanup remains unverified.'] : []),
+      'Help flags are advertisements, not verified capabilities. `configured` shows what Flow would actually run.',
+      'Ready means the local prerequisites passed. Sign-in, quota and model access are checked only by a real call.',
+      'MCP servers are not supported (ADR 0005).',
+      ...(process.platform === 'win32' ? ['Real providers run only on Linux or WSL2.'] : []),
     ],
   };
 }

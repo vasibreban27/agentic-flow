@@ -4,27 +4,42 @@ Real providers run only on Linux/WSL2 with the pinned versions in
 [provider compatibility](provider-compatibility.md). Work in a clone inside the
 Linux home directory, on a feature branch with a clean tree.
 
+## Install
+
+In a clone of this repository, with Node 22.13 or later:
+
+```sh
+npm ci --ignore-scripts
+npm pack
+npm install -g ./agentic-flow-0.1.0.tgz
+flow --help
+```
+
+The package is not published. `npm install` downloads only its one dependency, `zod`.
+
+Each provider needs its own empty account directory, separate from your normal one.
+Sign in there with the provider's own CLI; Flow never opens those files:
+
+```sh
+mkdir -p -m 700 ~/.config/flow-claude ~/.config/flow-codex
+CLAUDE_CONFIG_DIR=~/.config/flow-claude claude     # sign in, then exit
+CODEX_HOME=~/.config/flow-codex codex login
+```
+
 ## Set up once per project
 
 ```sh
 flow init
+flow configure provider claude --executable "$(command -v claude)" --config-directory ~/.config/flow-claude --model <model>
+flow configure provider codex --executable "$(command -v codex)" --config-directory ~/.config/flow-codex --model <model>
+flow configure check pytest --timeout 120 -- /home/me/venvs/project/bin/python -m pytest -q -o pythonpath=src
+flow doctor
 ```
 
-Edit `.flow/config.json`:
-
-1. Add at least one process check. Use a native executable, never a shell.
-2. Add `providers.claude` and/or `providers.codex` (see the README).
-3. Set the limits: `maxAgentCalls`, `maxRunMinutes`, `taskTimeoutMinutes`.
-
-A Python check with an environment outside the repository:
-
-```json
-"pytest": {
-  "executable": "/home/me/venvs/project/bin/python",
-  "args": ["-m", "pytest", "-q", "-o", "pythonpath=src"],
-  "cwd": ".", "timeoutSeconds": 120, "evidence": { "type": "exit-code" }
-}
-```
+A check needs a native executable, never a shell. `configure` only adds entries; edit
+`.flow/config.json` to change one, to use different models per tier, or to set the
+limits `maxAgentCalls`, `maxRunMinutes` and `taskTimeoutMinutes`. `doctor` lists what
+blocks each configured provider. `ready` does not prove that you are signed in.
 
 Flow refuses to run a provider if the project has `.claude/settings.json`,
 `.claude/settings.local.json` or `.codex/config.toml`.
@@ -81,5 +96,15 @@ Changing the configuration or a plan invalidates its approval. Use a new plan id
 ## Two tasks at once
 
 Set `execution.maxParallel` to `2` before planning, and list dependency directories
-in `execution.worktreeLinks`. Then build with `--parallel 2`. Finished and failed
-worktrees stay under `~/.agentic-flow/worktrees/` until you remove them.
+in `execution.worktreeLinks`. Then build with `--parallel 2`. Worktrees stay under
+`~/.agentic-flow/worktrees/` until you remove them:
+
+```sh
+flow clean              # list this project's worktrees; removes nothing
+flow clean --confirm    # remove the ones marked removable
+```
+
+A worktree is removable when all its commits are on its branch and nothing in it is
+uncommitted. `ignored` names the Git-ignored files that are deleted with it, so copy
+any result file you need first. Unfinished, stopped or changed worktrees are kept:
+inspect one, then remove it yourself with `git worktree remove <path>`.
