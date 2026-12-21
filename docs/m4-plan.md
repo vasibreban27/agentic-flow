@@ -1,6 +1,6 @@
 # M4 handoff: isolated parallel execution and safety
 
-Status: slices 1–4 implemented as internal components. The CLI still runs the M3
+Status: slices 1–5 implemented as internal components. The CLI still runs the M3
 sequential workflow in the primary checkout. M3 is the working preview; see
 `docs/m3-manual-test.md` for a disposable manual run and
 `docs/provider-compatibility.md` for the tested provider versions and limits.
@@ -96,3 +96,22 @@ This gate is not wired to the CLI or the workflow state journal yet. The
 checkpoint is written by a caller-supplied persistence port; the integration
 tests use the atomic JSON store. The parallel dispatcher and native linked-root
 provider checks remain in later M4 slices.
+
+## Slice 5 evidence and limit
+
+`runParallelWave` is an opt-in internal dispatcher. It selects a wave from one
+running checkpoint, reserves its agent-call count before dispatch, creates up to
+two separate Flow worktrees, runs fake workers concurrently, saves each result,
+and hands verified commits to the slice 4 integration gate. The completed wave
+updates workflow state with one `integrate-wave` event, so the state journal can
+record it atomically. A saved integration checkpoint reconciles a fast-forward
+that happened before the state write. A saved running worker is never called
+again automatically: its worktree and reservation remain for inspection.
+
+Disposable-repository tests cover two concurrent workers, dependency fallback to
+one worker, a refused call budget, a scope failure and both recovery cases. The
+CLI still runs sequential M3 builds. Native provider adapters still reject linked
+Git roots, so live parallel write mode is not enabled. The next slice must verify
+native hook denial and failure behavior in disposable projects before changing
+that gate. These Windows fake-provider tests do not establish native provider or
+Ubuntu behavior.

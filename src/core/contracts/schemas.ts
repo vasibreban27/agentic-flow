@@ -166,7 +166,7 @@ export type TaskProgress = z.infer<typeof taskProgressSchema>;
 export const journalEventSchema = z.strictObject({
   seq: count, at: z.iso.datetime(),
   event: z.enum(['draft', 'approve', 'start-run', 'resume-run', 'start-task', 'task-built', 'task-verified',
-    'block', 'finish-build', 'start-verify', 'verify-passed', 'complete', 'reconcile']),
+    'integrate-wave', 'block', 'finish-build', 'start-verify', 'verify-passed', 'complete', 'reconcile']),
   from: planStatusSchema.nullable(), to: planStatusSchema, taskId: idSchema.nullable(),
   stop: stopReasonSchema.nullable(), head: commitSchema,
 });
