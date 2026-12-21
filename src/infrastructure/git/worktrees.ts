@@ -1,4 +1,4 @@
-import { lstat, mkdtemp, readFile, realpath, rmdir, stat, unlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readFile, realpath, rmdir, stat, unlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { commitSchema, idSchema } from '../../core/contracts/schemas.js';
@@ -31,6 +31,12 @@ function samePath(a: string, b: string): boolean {
   return process.platform === 'win32' ? left.toLowerCase() === right.toLowerCase() : left === right;
 }
 
+async function leaseRoot(): Promise<string> {
+  const root = path.join(os.homedir(), '.agentic-flow', 'worktrees');
+  await mkdir(root, { recursive: true, mode: 0o700 });
+  return realpath(root);
+}
+
 async function primary(root: string, expectedHead: string): Promise<{ root: string; branch: string }> {
   const resolved = await realpath(root);
   const dotGit = await lstat(path.join(resolved, '.git'));
@@ -56,7 +62,7 @@ export async function createWorkerWorktree(
   const checkout = await primary(primaryRoot, featureHead);
   await git(checkout.root, ['cat-file', '-e', `${base}^{commit}`]);
 
-  const leaseDir = await mkdtemp(path.join(await realpath(os.tmpdir()), 'agentic-flow-worktree-'));
+  const leaseDir = await mkdtemp(path.join(await leaseRoot(), 'agentic-flow-worktree-'));
   const worktreePath = path.join(leaseDir, 'workspace');
   if (isWithin(checkout.root, leaseDir)) throw new Error(`Worktree lease is inside the primary checkout: ${leaseDir}`);
   const lease: WorkerWorktree = {
@@ -76,8 +82,12 @@ export async function createWorkerWorktree(
 }
 
 async function validateLease(lease: WorkerWorktree): Promise<void> {
-  const tmp = await realpath(os.tmpdir());
-  if (!samePath(path.dirname(lease.leaseDir), tmp)
+  const parent = path.dirname(lease.leaseDir);
+  const stable = await leaseRoot();
+  // Accept pre-M4.6 temporary leases while they still exist, so a saved
+  // checkpoint can be inspected or released after upgrading.
+  const legacy = await realpath(os.tmpdir());
+  if ((!samePath(parent, stable) && !samePath(parent, legacy))
     || !path.basename(lease.leaseDir).startsWith('agentic-flow-worktree-')
     || !samePath(lease.worktreePath, path.join(lease.leaseDir, 'workspace'))
     || isWithin(lease.primaryRoot, lease.leaseDir)) {

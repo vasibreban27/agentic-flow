@@ -4,11 +4,14 @@ A local-first, provider-agnostic software engineering toolkit. Deterministic cod
 will own execution, approval and evidence; existing coding-agent CLIs will supply
 reasoning. Target projects can use any language or framework.
 
-This repository implements the **M0–M3 sequential workflow**. Real `plan`, `build`,
-`verify` and `resume` are available through configured providers. Both provider
-orders completed a small live smoke on the pinned WSL2 host; broader provider and
-platform behavior remains unverified. The fake provider is a deterministic planning
-fixture and cannot write task files. See the [manual WSL2 walkthrough](docs/m3-manual-test.md).
+This repository implements the **M0–M4 workflow**. Real `plan`, `build`,
+`verify` and `resume` are available through configured providers. Sequential
+build remains the default; M4 adds an explicit two-worker option on the pinned
+Linux runtime. Both provider orders completed the M3 smoke, and linked worktree
+builds passed the narrow M4 smoke. Broader provider and platform behavior
+remains unverified. The fake provider is a deterministic planning fixture and
+cannot write task files. See the [M3 walkthrough](docs/m3-manual-test.md) and
+[M4 native evidence](docs/m4-native-smoke.md).
 
 ## Development
 
@@ -62,6 +65,18 @@ stages exactly the changed paths and commits them with `Flow-Plan` and `Flow-Tas
 trailers. The fake provider refuses `workspace-write` access, so a build with it blocks
 on the first task; real providers are configured as described below.
 
+For two independent tasks, set `execution.maxParallel` to `2` **before** approving
+the plan, then run `flow build <plan-id> --provider <id> --parallel 2`. This is an
+explicit opt-in: Flow selects at most two nonoverlapping tasks, runs them in
+separate detached worktrees, saves each result, cherry-picks verified commits
+in plan order into an integration worktree, reruns approved checks there, and
+fast-forwards the clean feature branch only if its HEAD still matches. Failed or
+interrupted worktrees remain for inspection. Use `flow resume <plan-id>
+--provider <id> --parallel 2` for a saved wave; an interrupted worker call is
+never repeated automatically. The pinned Linux adapters recheck native sandbox
+and configuration prerequisites in each linked root. Native Windows provider
+execution remains unverified.
+
 `flow discover` shows the project profile Flow derives from Git's file list
 (modules by manifest, CI and instruction files) and caches it in `.flow/cache/`.
 `flow context <plan-id> <task-id>` shows the exact prompt a build would send for a
@@ -102,7 +117,7 @@ inspects the plan diff (capped at 256 KiB); `high` and `critical` findings block
 ones are kept in `.flow/reports/<plan-id>-review.json`. `--review` is required when any
 task is `sensitive`.
 
-`flow resume <plan-id> [--provider <id>]` uses the saved checkpoint. It skips verified
+`flow resume <plan-id> [--provider <id>] [--parallel 2]` uses the saved checkpoint. It skips verified
 tasks, retries an unverified task only when the working tree is clean and its attempt
 limit allows it, and reconciles a Flow commit left between Git and the state write.
 It then continues build or final verification. Supply `--provider` when build work or
@@ -133,8 +148,9 @@ stored PID and artifacts, and remove only that lock manually. Never remove an
 active lock. No automatic stale-lock guessing or JSON repair is provided.
 
 Real adapters are constructed by the CLI only from `providers` in the config. The
-pinned WSL2 smoke passed; native Windows execution remains unverified. No parallel scheduler, worktrees, hook installation or MCP integration
-is implemented. Process checks run only inside `build` and `verify`. Paths
+pinned WSL2 smoke passed; native Windows execution remains unverified. Native
+hook installation and MCP integration are not implemented. Process checks run
+inside `build`, its M4 integration gate and `verify`. Paths
 are conservative and reject all symlinks and sensitive paths, including secret
 example files; sensitive task exceptions will require an explicit later policy.
 Process execution is shell-free, bounded and uses a minimal environment, which

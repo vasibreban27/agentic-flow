@@ -1,8 +1,8 @@
 # M4 handoff: isolated parallel execution and safety
 
-Status: slices 1–5 implemented as internal components. Slice 6's live safety
-gate is blocked for Codex on the pinned WSL2 host; the CLI still runs the M3
-sequential workflow in the primary checkout. M3 is the working preview; see
+Status: slices 1–6 implemented. Sequential M3 build remains the default; M4
+parallel build is opt-in with `--parallel 2` and an approved `maxParallel=2`
+configuration on the pinned Linux provider runtime. See
 `docs/m3-manual-test.md` for a disposable manual run and
 `docs/provider-compatibility.md` for the tested provider versions and limits.
 The user explicitly requested M4 on 2026-12-20.
@@ -60,13 +60,20 @@ write-access boundary. Keep failed workspaces until an explicit, checked cleanup
 
 ## Slice 2 evidence and limit
 
-`createWorkerWorktree` records a lease manifest in a private temporary directory
+`createWorkerWorktree` records a lease manifest in a private directory
 before asking Git to create a detached worktree. It checks the feature branch,
 HEAD and clean primary checkout, and retains the lease on failure. Inspection
 verifies Git's common directory. Release refuses dirty, attached or unexpected
 HEAD worktrees, including ignored files. This infrastructure is not wired to
 `flow build` yet. Worktree setup is limited to the existing repository contents;
 no dependency setup or provider call is attempted.
+
+Slice 6 moved new leases from the OS temporary directory to
+`~/.agentic-flow/worktrees/`. The WSL instance restarted after the live runs,
+and `/tmp` worktrees disappeared while their Git records remained. The durable
+location preserves new lease/worktree files across that restart; validation still
+accepts older temporary leases when they exist. The earlier live Flow runs
+establish integration behavior, but do not establish recovery across a restart.
 
 ## Slice 3 evidence and limit
 
@@ -126,11 +133,15 @@ failure behavior, and both inside and outside write attempts in a linked worktre
 for each provider. Missing observations fail closed. See
 `docs/m4-native-smoke.md` for the six-call result and no-model probes.
 
-Claude passed the tested linked-worktree gate. Codex's three model turns exited
+The first Claude run passed the tested linked-worktree gate. Codex's three model turns exited
 before any hook event, despite a trusted native hook listing and passing
 standalone sandbox probes. A fresh diagnostic turn reported a revoked refresh
 token in the dedicated M0 profile; the user must reauthenticate with Codex CLI.
-The combined gate is false. No adapter linked-root
-restriction was removed and no live parallel CLI mode was enabled. Another
-Codex investigation needs a new, explicit live-call allowance; the six reserved
-cases are not retried.
+That first combined gate was false. Those six reserved cases were not retried.
+After provider-owned reauthentication, a fresh Codex run passed all three
+cases and the combined gate. The adapters now inspect the primary checkout's
+provider configuration metadata for linked roots. The CLI enables parallel
+build only with `--parallel 2`; its adapter probe and per-worktree native
+readiness checks remain active. Disposable live Flow builds passed with each
+provider, and a two-task Codex wave integrated in plan order and passed final
+verification. See `docs/m4-native-smoke.md` for exact evidence and limits.
