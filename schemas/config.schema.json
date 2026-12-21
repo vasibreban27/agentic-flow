@@ -82,6 +82,15 @@
           "type": "integer",
           "exclusiveMinimum": 0,
           "maximum": 100000
+        },
+        "worktreeLinks": {
+          "maxItems": 16,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          }
         }
       },
       "required": [

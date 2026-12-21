@@ -118,6 +118,16 @@ describe('flow plan with a real or injected provider', { timeout: 120_000 }, () 
     expect(await exists(root, 'state/demo.json')).toBe(false);
   });
 
+  it('accepts a directory written with one trailing slash, and nothing looser', async () => {
+    const root = await repo();
+    const result = await plan(root, { output: planWith({ owns: ['src/'], readFirst: ['tests/'] }) }).run() as { plan: { tasks: unknown[] } };
+    expect(result.plan.tasks[0]).toMatchObject({ owns: ['src'], readFirst: ['tests'] });
+    for (const owns of ['/', 'src//', '.git/', '../']) {
+      await expect(plan(root, { output: planWith({ owns: [owns] }) }, 'other').run(), owns).rejects.toThrow();
+    }
+    expect(await exists(root, 'plans/other.json')).toBe(false);
+  });
+
   it('refuses an existing plan id before calling the planner', async () => {
     const root = await repo();
     await plan(root, { output: modelPlan() }).run();

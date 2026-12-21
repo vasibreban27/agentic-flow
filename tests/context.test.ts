@@ -17,7 +17,7 @@ const profile: Profile = {
 function input(over: Partial<ContextInput> = {}): ContextInput {
   return {
     shared: 'SHARED POLICY', role: 'ROLE TEXT', skill: 'SKILL TEXT', task: samplePlan().tasks[0]!,
-    outputRules: taskOutputRules, dependencies: [], profile: null, instructions: [], excerpts: [], targetTokens: 100000,
+    checks: [], outputRules: taskOutputRules, dependencies: [], profile: null, instructions: [], excerpts: [], targetTokens: 100000,
     ...over,
   };
 }
@@ -35,17 +35,23 @@ describe('composeContext', () => {
       dependencies: [{ id: 'T0', title: 'Earlier', commit: 'b'.repeat(40) }], profile,
       instructions: [{ path: 'AGENTS.md', text: 'rules' }], excerpts: [{ path: 'src/a.ts', text: 'code', truncated: true }],
     }));
-    const positions = ['# Policy', '# Role', '# Skill', '# Task contract', '# Output rules', '# Dependencies',
+    const positions = ['# Policy', '# Role', '# Skill', '# Task contract', '# Checks', '# Output rules', '# Dependencies',
       '# Project profile', '# Project instructions', '# Read-first excerpts'].map(heading => result.prompt.indexOf(heading));
     expect(positions.every(position => position >= 0)).toBe(true);
     expect([...positions].sort((a, b) => a - b)).toEqual(positions);
     expect(result.prompt).toContain('"owns":["src/example.ts"]');
     expect(result.prompt).toContain('## src/a.ts (truncated)');
-    expect(result.included).toEqual(['policy', 'role', 'skill', 'task', 'output-rules',
+    expect(result.included).toEqual(['policy', 'role', 'skill', 'task', 'checks', 'output-rules',
       'dependency:T0', 'profile', 'instructions:AGENTS.md', 'excerpt:src/a.ts']);
     expect(result.omitted).toEqual([]);
     expect(result.overBudget).toBe(false);
     expect(result.estimatedTokens).toBe(estimateTokens(result.prompt));
+  });
+  it('gives the worker the approved check definition and says Flow runs it', () => {
+    const { prompt } = composeContext(input({ checks: [{ id: 'unit', check: {
+      executable: '/venv/bin/python', args: ['-m', 'pytest'], cwd: '.', timeoutSeconds: 60, evidence: { type: 'exit-code' } } }] }));
+    expect(prompt).toContain('{"id":"unit","executable":"/venv/bin/python","args":["-m","pytest"]');
+    expect(prompt).toContain('Flow runs every process check below itself');
   });
   it('is deterministic', () => {
     const make = () => input({
@@ -62,7 +68,7 @@ describe('composeContext', () => {
     expect(result.prompt).toContain(big('s', 4000));
     expect(result.prompt).toContain(taskOutputRules);
     expect(result.overBudget).toBe(true);
-    expect(result.included).toEqual(['policy', 'role', 'skill', 'task', 'output-rules']);
+    expect(result.included).toEqual(['policy', 'role', 'skill', 'task', 'checks', 'output-rules']);
     expect(result.omitted).toEqual(['profile', 'excerpt:x']);
   });
   it('prunes excerpts, then instructions, then dependencies, then the profile, whole and largest first', () => {
@@ -80,7 +86,7 @@ describe('composeContext', () => {
     expect(result.overBudget).toBe(false);
     expect(result.prompt).not.toContain('large.ts');
     const requiredOnly = composeContext({ ...optional(), targetTokens: 1 });
-    expect(requiredOnly.included).toEqual(['policy', 'role', 'skill', 'task', 'output-rules']);
+    expect(requiredOnly.included).toEqual(['policy', 'role', 'skill', 'task', 'checks', 'output-rules']);
     expect(requiredOnly.omitted).toEqual(['dependency:T0', 'dependency:T9', 'profile', 'instructions:small.md',
       'instructions:large.md', 'excerpt:small.ts', 'excerpt:large.ts']);
     // Walk the budget down and watch the fixed order of disappearance.

@@ -7,7 +7,7 @@ import type { TaskOutcome } from '../../core/workflow/execute-task.js';
 import { assertConsistent } from '../../core/workflow/transitions.js';
 import { runCheck } from '../checks/run-check.js';
 import * as repository from './repository.js';
-import { inspectWorkerWorktree } from './worktrees.js';
+import { inspectWorkerWorktree, withoutLinks } from './worktrees.js';
 import type { WorkerWorktree } from './worktrees.js';
 
 type PlanTask = Plan['tasks'][number];
@@ -49,21 +49,21 @@ export async function runIsolatedTask(
   if (config.branches.protected.includes(lease.featureBranch)) throw new Error('Feature branch is protected');
   if (!await primaryUnchanged(lease)) throw new Error('Primary checkout changed before dispatch');
   const before = await inspectWorkerWorktree(lease);
-  if (before.head !== lease.baseCommit || !before.detached || !before.clean) throw new Error('Worktree changed before dispatch');
+  if (before.head !== lease.baseCommit || !before.detached || !before.pristine) throw new Error('Worktree changed before dispatch');
 
   const evidence: Evidence[] = [];
   const root = lease.worktreePath;
   const outcome = await executeTask(state, plan, config, task, {
     git: {
       head: () => repository.head(root), branch: () => repository.branch(root),
-      changes: () => repository.changes(root), commit: (paths, message) => repository.commit(root, paths, message),
+      changes: async () => withoutLinks(lease, await repository.changes(root)), commit: (paths, message) => repository.commit(root, paths, message),
     },
     adapter: ports.adapter, root,
     runCheck: async (checkId, check, id, commit) => (await runCheck({
       root, checkId, check, taskId: id, commit, now: ports.now, signal: ports.signal,
     })).record,
     bindings: ports.bindings,
-    isConfined: async file => { try { await confinedPath(root, file); return true; } catch { return false; } },
+    isConfined: file => repository.isCommittable(root, file),
     compose: (item, current) => ports.compose(item, current, root), signal: ports.signal,
   }, { head: before.head, branch: null }, {
     built: async () => {}, evidence: async record => { evidence.push(record); },

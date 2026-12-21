@@ -1,5 +1,8 @@
+import { realpath } from 'node:fs/promises';
 import os from 'node:os';
+import path from 'node:path';
 import { commitSchema, idSchema } from '../../core/contracts/schemas.js';
+import { confinedPath, isWithin } from '../../core/policy/paths.js';
 import { runProcess } from '../process/runner.js';
 
 const literal = { GIT_LITERAL_PATHSPECS: '1' } as const;
@@ -83,6 +86,17 @@ export async function commit(root: string, paths: readonly string[], message: st
   // No --no-verify: repository hooks and signing configuration apply.
   await git(root, ['commit', '-m', message], { env: { ...literal, HOME: os.homedir() } });
   return head(root);
+}
+
+// A changed file Flow may stage: inside the checkout, no symlinks, and not in the
+// effective Git hooks directory, whose files `git commit` would execute.
+export async function isCommittable(root: string, file: string): Promise<boolean> {
+  try {
+    const target = await confinedPath(root, file);
+    const configured = (await git(root, ['rev-parse', '--git-path', 'hooks'], { env: { HOME: os.homedir() } })).replace(/\r?\n$/, '');
+    const hooks = path.resolve(await realpath(root), configured);
+    return !isWithin(await realpath(hooks).catch(() => hooks), target);
+  } catch { return false; }
 }
 
 export interface Observation {

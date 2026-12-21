@@ -50,6 +50,8 @@ export interface ParallelWavePorts {
   saveState(state: State): Promise<void>;
   now(): string;
   signal: AbortSignal;
+  // Provider calls already spent on this plan (planning and review included).
+  spentCalls?(): Promise<number>;
 }
 
 function workerCommits(checkpoint: WaveCheckpoint): WorkerCommit[] {
@@ -114,7 +116,8 @@ export async function runParallelWave(
     if (previous?.planId === plan.id && previous.baseCommit === current.expectedHead) {
       throw new Error('Saved wave at this HEAD needs explicit checkpoint recovery');
     }
-    const spent = current.tasks.reduce((total, task) => total + task.attempts, 0);
+    const attempts = current.tasks.reduce((total, task) => total + task.attempts, 0);
+    const spent = Math.max(attempts, await ports.spentCalls?.() ?? 0);
     if (spent + taskIds.length > config.execution.maxAgentCalls) throw new Error('Agent call budget cannot reserve this wave');
     checkpoint = { schemaVersion: 1, planId: plan.id, planHash: current.planHash,
       configHash: current.configHash, baseCommit: current.expectedHead, taskIds,
@@ -137,7 +140,8 @@ export async function runParallelWave(
   }
   if (checkpoint.status === 'allocating') {
     for (const taskId of taskIds.slice(checkpoint.workers.length)) {
-      const lease = await createWorkerWorktree(ports.primaryRoot, current.expectedHead, current.expectedHead, plan.id, taskId);
+      const lease = await createWorkerWorktree(ports.primaryRoot, current.expectedHead, current.expectedHead, plan.id, taskId,
+        config.execution.worktreeLinks);
       checkpoint.workers.push({ taskId, lease, status: 'allocated', commit: null, evidence: [], stop: null });
       await ports.save(checkpoint);
     }

@@ -1,10 +1,20 @@
 import { assertNotVersionOne, configSchema, planSchema } from '../contracts/schemas.js';
 import type { Config, Plan } from '../contracts/schemas.js';
+import { scopesOverlap } from './scopes.js';
 import { assertUnprotected, confinedPath, relativePath } from './paths.js';
 
 export async function validateConfig(input: unknown, root: string): Promise<Config> {
   assertNotVersionOne(input, 'config');
   const config = configSchema.parse(input);
+  if (config.mcp.enabledServers.length > 0) {
+    throw new Error('MCP servers are not supported yet: no adapter can isolate them (ADR 0005); keep mcp.enabledServers empty');
+  }
+  const links = config.execution.worktreeLinks ?? [];
+  for (const [index, link] of links.entries()) {
+    relativePath(link);
+    assertUnprotected(link);
+    if (scopesOverlap([link], links.slice(0, index))) throw new Error(`Overlapping worktree link: ${link}`);
+  }
   for (const [id, check] of Object.entries(config.checks)) {
     if (!('executable' in check)) continue;
     if (/[\x00-\x1f]/.test(check.executable) || /\.(cmd|bat|ps1)$/i.test(check.executable)
@@ -73,6 +83,9 @@ export async function validatePlan(input: unknown, config: Config, root: string)
       relativePath(inputPath);
       assertUnprotected(inputPath);
       await confinedPath(root, inputPath);
+    }
+    if (scopesOverlap(task.owns, config.execution.worktreeLinks ?? [])) {
+      throw new Error(`Task ${task.id} owns a linked dependency directory`);
     }
     const fail = (rule: string): never => { throw new Error(`Task ${task.id} (${task.kind}): ${rule}`); };
     if (!kindRoles[task.kind].includes(task.role)) {

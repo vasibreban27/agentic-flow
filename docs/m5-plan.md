@@ -1,0 +1,52 @@
+# M5: first personal release
+
+Requested by the user on 2026-12-21, together with a pilot on a real project.
+Source of scope: the M5 row in `docs/AGENTIC_FLOW_MVP.md` and section 13.
+
+| Item | Status |
+| --- | --- |
+| Usage ledger and `flow usage` | implemented |
+| Call and run-time limits in sequential builds | implemented |
+| Dependency links and ignored check output in parallel worktrees | implemented |
+| Nested `hooks/` source folders | implemented |
+| MCP configuration | blocked gate, [ADR 0005](decisions/0005-mcp-blocked-gate.md) |
+| CLI guide | [user-guide.md](user-guide.md) |
+| Live cross-provider smoke | see [M5 pilot](m5-pilot.md) |
+
+## Usage and limits
+
+- Every provider call is reserved in `.flow/usage/<plan-id>.json` before dispatch
+  and completed afterwards. An interrupted call stays `started` and still counts.
+- `maxAgentCalls` covers planning, tasks and review of one plan id. A sequential
+  build stops with `limit`; a review above the limit is refused before any state
+  change. Calls made before this version are not in the ledger; task attempts from
+  the state are still counted.
+- `maxRunMinutes` is a window per `build` or `resume` invocation. It is checked
+  before each task and also caps the provider call. Checks keep their own timeout,
+  so a run can end later than the window. The stop is resumable.
+- `flow usage` reports totals per provider with `reportedBy`. It never adds tokens
+  across providers and never estimates a missing value.
+
+## Parallel worktrees
+
+- `execution.worktreeLinks` lists directories such as `node_modules` that Flow
+  links from the primary checkout. Each must exist and be ignored by Git. Flow
+  never installs anything.
+- Linked directories are shared: a check that writes into one changes it for both
+  workers and the primary checkout.
+- Files ignored by Git (caches, `__pycache__`) no longer stop a worker or the
+  integration. Dispatch still needs a pristine worktree, and the integration
+  worktree starts fresh.
+- An installed Python package in editable mode points at the primary checkout. Set
+  the import path in the check instead, for example `-o pythonpath=src` for pytest.
+
+## Protected paths
+
+Only a root `hooks/` folder is protected by name, plus `.husky` and `.githooks`
+anywhere. Independently, Flow refuses to commit any file inside the effective Git
+hooks directory, including one set through `core.hooksPath`.
+
+## Not in M5
+
+`flow debug`, `flow refactor` and a standalone `flow review`; cleanup of retained
+worktrees; native Windows provider execution; packaging.

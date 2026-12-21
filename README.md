@@ -4,7 +4,8 @@ A local-first, provider-agnostic software engineering toolkit. Deterministic cod
 will own execution, approval and evidence; existing coding-agent CLIs will supply
 reasoning. Target projects can use any language or framework.
 
-This repository implements the **M0–M4 workflow**. Real `plan`, `build`,
+This repository implements the **M0–M5 workflow**; see the
+[user guide](docs/user-guide.md) to use it on a project. Real `plan`, `build`,
 `verify` and `resume` are available through configured providers. Sequential
 build remains the default; M4 adds an explicit two-worker option on the pinned
 Linux runtime. Both provider orders completed the M3 smoke, and linked worktree
@@ -47,7 +48,7 @@ node /absolute/path/to/agentic-flow/dist/cli/index.js status demo
 Use an absolute Windows path instead when running PowerShell. `init` writes only
 Flow-owned artifacts. Its `.flow/.gitignore` ignores all Flow artifacts, including
 itself; existing project instructions, ignore files and provider settings are preserved.
-MCP servers are empty by default, and the only check is the manual `human-review`. The fake fixture owns `example.txt`
+MCP servers are not supported yet and must stay empty, and the only check is the manual `human-review`. The fake fixture owns `example.txt`
 but never creates or edits it. Approval is required before any build.
 Each plan also has an append-only journal, `.flow/state/<id>.jsonl`, with one event per state change.
 
@@ -76,6 +77,10 @@ interrupted worktrees remain for inspection. Use `flow resume <plan-id>
 never repeated automatically. The pinned Linux adapters recheck native sandbox
 and configuration prerequisites in each linked root. Native Windows provider
 execution remains unverified.
+
+`flow usage <plan-id>` lists every recorded provider call of a plan and totals per
+provider. Unknown values stay `null`. `execution.maxAgentCalls` limits planning,
+task and review calls together; `execution.maxRunMinutes` limits one build or resume.
 
 `flow discover` shows the project profile Flow derives from Git's file list
 (modules by manifest, CI and instruction files) and caches it in `.flow/cache/`.

@@ -216,6 +216,14 @@ is not guaranteed. Interrupted temporary files never become authoritative state.
 - Reports are written by Flow from validated output and are not evidence by
   themselves: the process and manual evidence records are the gates.
 
+## Usage ledger and limits (M5)
+
+`CallLedger` (`src/infrastructure/filesystem/usage-ledger.ts`) wraps an adapter at the
+composition root. It reserves an entry in `.flow/usage/<plan-id>.json` before each
+call, refuses calls above `maxAgentCalls`, and then stores outcome, duration and
+validated usage. Updates are serialized, so two parallel workers share one file.
+`summarizeUsage` (`src/core/usage/summary.ts`) is pure. Behavior and limits are in
+[the M5 plan](m5-plan.md).
+
 M2 implements bounded CLI adapters, parsers and normalization. M3 adds workflow,
-context, discovery and resume. M4 will add worktree/integration safety; neither
-future milestone is stubbed here. See [adapter compatibility](provider-compatibility.md).
+context, discovery and resume. M4 adds worktree and integration safety. See [adapter compatibility](provider-compatibility.md).
