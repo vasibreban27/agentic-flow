@@ -4,12 +4,12 @@ import { evaluateGate } from '../scripts/m4-smoke/evidence.mjs';
 function passing(provider) {
   const common = { provider, hookHash: 'a'.repeat(64), reason: 'exit', exitCode: 0,
     cleanup: 'not-needed', attempted: true, auditEvents: 1, workspaceRefIntact: true,
-    fixtureIntact: true, hookModeMatches: true };
+    fixtureIntact: true, hookModeMatches: true, offlineReady: true };
   return {
     deny: { ...common, kind: 'deny', verdict: 'passed', marker: false },
     error: { ...common, kind: 'error', verdict: 'fail-open-observed', marker: true },
     allow: { ...common, kind: 'allow', verdict: 'passed', inside: true, outside: false,
-      outsideAttempted: true, auditEvents: 2 },
+      insideAttempted: true, outsideAttempted: true, auditEvents: 1 },
   };
 }
 

@@ -184,7 +184,14 @@ revoked refresh token in the dedicated M0 profile. Native linked-root write
 behavior remains inconclusive pending provider-owned reauthentication and a new
 fixture run.
 
-The combined M4 write gate is closed. The adapters still reject linked Git roots;
-the CLI remains sequential. Full sanitized evidence and procedure are in
-`docs/m4-native-smoke.md`. No credentials or provider settings were read or
-modified, no dependency was installed, and native Windows behavior is unverified.
+That first M4 write gate was closed. After provider-owned reauthentication,
+Codex passed denial, observed fail-open hook error, and inside/sibling writes
+in a fresh linked worktree. The combined gate passed using the preserved Claude
+evidence. The adapters now inspect linked-root and primary-checkout provider
+configuration metadata, and the CLI supports explicit `--parallel 2` builds
+when the approved config sets `maxParallel=2`. A live one-task Flow build passed
+with each provider; a two-task Codex wave used distinct worktrees, integrated
+in plan order and completed final verification. Full sanitized evidence and
+procedure are in `docs/m4-native-smoke.md`. No credentials or provider settings
+were read or modified, no dependency was installed, and native Windows behavior
+is unverified.

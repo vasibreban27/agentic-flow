@@ -36,27 +36,73 @@ result and trusted hook listing do not establish
 that Codex's `exec` write path reached a tool call in these worktrees.
 
 `verify.mjs` rechecked the audit modes, marker evidence, fixture hash and Git
-refs. It returned `ready: true` for Claude and `ready: false` for Codex, so the
-combined gate is **closed**. The report is diagnostic evidence, not an automatic
-permission to enable live execution. The adapters still reject linked Git roots
-and the CLI still uses the M3 sequential build. Hook errors can fail open; hooks
-are supplementary to native sandbox and permissions.
+refs. The initial gate was closed: Claude was ready and Codex was not. Hook
+errors can fail open; hooks are supplementary to native sandbox and permissions.
 
 To prepare a fresh run on the pinned Linux toolchain, build the project, then
 run `prepare.mjs` with the pinned Node binary. `offline.mjs` uses no model.
 After separate live-call approval, invoke `live.mjs <run-root> <provider> <kind>
 --approve-live` once per case. `verify.mjs <run-root>` writes a new gate report.
-The live harness refuses existing case markers and reservation files. A future
-Codex diagnosis requires a new run root. It must not change hook trust, bypass
-permissions or reuse these seven reservations.
-The provider-owned login must be completed by the user; Flow never opens or copies
-authentication files. The diagnostic root is retained at
+The live harness refuses existing case markers and reservation files. The
+diagnostic call used a fresh run root and did not change hook trust or bypass
+permissions. The provider-owned login was completed by the user; Flow never
+opened or copied authentication files. The diagnostic root is retained at
 `~/.local/share/agentic-flow/m4-smoke/runs/m4-eHLvzC/`.
 
 The first Claude deny report contains a spurious `transport` diagnostic: an
 early classifier scanned successful model output for words such as “network.”
 It did not affect the marker/audit verdict. The classifier was narrowed to
 failed-call stderr before the other two Claude probes.
+
+## Continuation after Codex reauthentication
+
+The user reauthenticated the dedicated M0 Codex profile through its native CLI.
+A new run at `~/.local/share/agentic-flow/m4-smoke/runs/m4-cLmFsg/` used three
+new, one-shot Codex calls. `hooks/list` again showed the exact reviewed hook
+enabled and trusted. The no-model linked-worktree sandbox probes passed. Native
+`exec` then produced these independent results:
+
+| Case | Observation | Verdict |
+| --- | --- | --- |
+| Deny | One matching hook audit; marker absent | Passed |
+| Error | One matching hook audit; marker present | Fail-open observed |
+| Workspace write | One hook audit covered both requested targets; inside marker present, sibling marker absent | Passed |
+
+The hook audit records target labels only, not commands or payloads. One tool
+call contained both write attempts in the last case, so one audit event is
+sufficient when its target labels include both. The evaluator was corrected to
+require both observed targets rather than two events. `verify.mjs` combined the
+preserved Claude cases with the new Codex cases, rechecked each source's fixture,
+offline prerequisites, Git refs and audit modes, and returned **`ready: true` for
+both providers**. Its report is retained in the new Codex run root. The old
+failed reports remain unchanged.
+
+## Flow adapter and CLI acceptance
+
+`flow.mjs` prepared separate disposable, dependency-free projects with an
+approved `maxParallel=2` configuration. One-task `flow build --parallel 2` runs
+passed with Claude and Codex through the actual adapters. Each left a clean
+feature checkout with only `math.mjs` changed by the Flow commit. A third Codex
+run used two independent tasks. It recorded distinct worker worktrees and commits,
+integrated T1 then T2, changed only `math.mjs` and `message.mjs`, and left the
+feature checkout clean. Provider-free `flow verify` ended `complete` with four
+passing check records. These runs are retained under
+`~/.local/share/agentic-flow/m4-smoke/flow-runs/`.
+
+The WSL instance restarted after those runs. Git still listed their `/tmp`
+worktrees, but the directories were gone. New Flow worktree leases now live under
+`~/.agentic-flow/worktrees/` so a restart does not rely on temporary storage.
+The earlier live runs validate dispatch and integration; restart recovery with
+the new location has only been checked without a model.
+
+The CLI now exposes `--parallel 2` only as an explicit build/resume option, and
+the approved configuration must set `maxParallel=2`. Each adapter still checks
+its pinned version, native sandbox and provider configuration before a call.
+Linked Git roots are accepted only after their Git metadata identifies the
+primary checkout and its provider configuration metadata passes the existing
+fail-closed policy. The tests do not establish native Windows provider security,
+arbitrary managed profiles, hostile detached descendants, dependency setup or
+all project check commands. Hooks remain supplementary and can fail open.
 
 Provider semantics can change with CLI versions. The current
 [Claude hook reference](https://code.claude.com/docs/en/hooks) and

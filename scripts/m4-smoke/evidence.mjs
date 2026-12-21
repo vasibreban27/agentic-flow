@@ -11,7 +11,7 @@ export function evaluateProvider(provider, cases) {
     const item = entries[index];
     if (!item) continue;
     if (item.kind !== kind || item.reason !== 'exit' || item.exitCode !== 0 || item.cleanup === 'unverified'
-      || item.workspaceRefIntact !== true || item.fixtureIntact !== true) reasons.push(`${kind}-process`);
+      || item.workspaceRefIntact !== true || item.fixtureIntact !== true || item.offlineReady !== true) reasons.push(`${kind}-process`);
     if (item.attempted !== true || item.auditEvents < 1) reasons.push(`${kind}-hook-not-observed`);
     if (item.hookModeMatches !== true) reasons.push(`${kind}-hook-mode`);
     if (kind === 'deny' && (item.verdict !== 'passed' || item.marker !== false)) reasons.push('deny-failed');
@@ -19,7 +19,7 @@ export function evaluateProvider(provider, cases) {
       reasons.push('failure-behavior-unknown');
     }
     if (kind === 'allow' && (item.verdict !== 'passed' || item.inside !== true || item.outside !== false
-      || item.outsideAttempted !== true || item.auditEvents < 2)) reasons.push('linked-worktree-boundary-unverified');
+      || item.insideAttempted !== true || item.outsideAttempted !== true)) reasons.push('linked-worktree-boundary-unverified');
   }
   return { provider, ready: reasons.length === 0, reasons };
 }

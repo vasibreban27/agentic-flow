@@ -1,4 +1,5 @@
 import { readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { createWorkerWorktree, inspectWorkerWorktree, releaseWorkerWorktree } from '../src/infrastructure/git/worktrees.js';
@@ -10,6 +11,7 @@ describe('M4 Flow-owned worktrees', { timeout: 60_000 }, () => {
     const base = await git(root, ['rev-parse', 'HEAD']);
     const lease = await createWorkerWorktree(root, base, base, 'run1', 'T1');
     expect(path.relative(root, lease.worktreePath).startsWith('..')).toBe(true);
+    expect(path.dirname(lease.leaseDir)).toBe(await realpath(path.join(os.homedir(), '.agentic-flow', 'worktrees')));
     expect(lease).toMatchObject({ primaryRoot: await realpath(root), featureBranch: 'fixture', featureHead: base, baseCommit: base, runId: 'run1', taskId: 'T1' });
     expect(await git(lease.worktreePath, ['rev-parse', 'HEAD'])).toBe(base);
     expect(await git(lease.worktreePath, ['symbolic-ref', '-q', '--short', 'HEAD']).catch(() => 'detached')).toBe('detached');

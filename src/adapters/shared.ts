@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { lstat } from 'node:fs/promises';
+import { lstat, readFile, realpath, stat } from 'node:fs/promises';
 import type { AgentExecutionResult, AgentRequest, ProviderCapabilities } from '../core/contracts/adapter.js';
 import { unknownUsage } from '../core/contracts/schemas.js';
 import type { ProcessRequest, ProcessResult } from '../infrastructure/process/runner.js';
@@ -21,14 +21,41 @@ export async function configurationExists(file: string): Promise<boolean> {
   try { await lstat(file); return true; }
   catch (error) { return (error as NodeJS.ErrnoException).code !== 'ENOENT'; }
 }
+async function linkedPrimary(root: string): Promise<string | null> {
+  try {
+    const pointer = path.join(root, '.git');
+    if ((await stat(pointer)).size > 4096) return null;
+    const match = /^gitdir: ([^\r\n]+)\r?\n?$/.exec(await readFile(pointer, 'utf8'));
+    if (!match) return null;
+    const gitdir = await realpath(path.resolve(root, match[1]!));
+    const backFile = path.join(gitdir, 'gitdir');
+    if ((await stat(backFile)).size > 4096) return null;
+    const backName = (await readFile(backFile, 'utf8')).trim();
+    if (!backName || backName.includes('\n') || backName.includes('\r')) return null;
+    const back = await realpath(path.resolve(gitdir, backName));
+    const pointerReal = await realpath(pointer);
+    if (process.platform === 'win32' ? back.toLowerCase() !== pointerReal.toLowerCase() : back !== pointerReal) return null;
+    const commonFile = path.join(gitdir, 'commondir');
+    if ((await stat(commonFile)).size > 4096) return null;
+    const commonName = (await readFile(commonFile, 'utf8')).trim();
+    if (!commonName || commonName.includes('\n') || commonName.includes('\r')) return null;
+    const common = await realpath(path.resolve(gitdir, commonName));
+    if (path.basename(common) !== '.git' || path.dirname(gitdir) !== path.join(common, 'worktrees')) return null;
+    const primary = await realpath(path.dirname(common));
+    if (await realpath(path.join(primary, '.git')) !== common) return null;
+    return primary;
+  } catch { return null; }
+}
 export async function projectHasConfiguration(cwd: string, names: readonly string[]): Promise<boolean> {
   for (let directory = cwd; ; directory = path.dirname(directory)) {
     for (const name of names) if (await configurationExists(path.join(directory, name))) return true;
     try {
       const git = await lstat(path.join(directory, '.git'));
-      // Linked worktrees/submodules need main-checkout configuration handling in
-      // the later worktree milestone. Only a normal Git directory is supported.
-      return !git.isDirectory();
+      if (git.isDirectory()) return false;
+      if (!git.isFile()) return true;
+      const primary = await linkedPrimary(directory);
+      if (primary === null) return true; // submodule or unknown Git indirection
+      return (await Promise.all(names.map(name => configurationExists(path.join(primary, name))))).some(Boolean);
     } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return true; }
     if (path.dirname(directory) === directory) return false;
   }

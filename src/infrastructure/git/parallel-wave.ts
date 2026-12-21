@@ -86,8 +86,8 @@ function validateCheckpoint(checkpoint: WaveCheckpoint, state: State, plan: Plan
     config.execution.maxAttemptsPerTask).join('\0')) throw new Error('Wave selection changed since checkpoint');
 }
 
-// Internal, explicitly opted-in M4 dispatcher. The CLI continues to use the
-// sequential path until the native linked-root safety gate is established.
+// Explicitly opted-in M4 dispatcher. The CLI checks the native linked-root
+// readiness gate before sending a worker call.
 export async function runParallelWave(
   state: State, plan: Plan, config: Config, ports: ParallelWavePorts,
   options: { optIn: true; resume?: WaveCheckpoint },

@@ -8,12 +8,14 @@ import { approve, assertBinding, draftState, hash } from '../core/state/approval
 import { attest } from '../core/state/evidence.js';
 import { runBuild } from '../core/workflow/build.js';
 import { runVerify } from '../core/workflow/verify.js';
-import { complete, reconcile } from '../core/workflow/transitions.js';
+import { block, complete, reconcile } from '../core/workflow/transitions.js';
 import { runCheck } from '../infrastructure/checks/run-check.js';
 import { saveState } from '../infrastructure/filesystem/journal.js';
 import { JsonStore } from '../infrastructure/filesystem/json-store.js';
 import { discover } from '../infrastructure/discovery/scan.js';
 import * as repository from '../infrastructure/git/repository.js';
+import { runParallelWave } from '../infrastructure/git/parallel-wave.js';
+import type { WaveCheckpoint } from '../infrastructure/git/parallel-wave.js';
 import { composeBuildContext, composePlanningContext, composeReviewerContext } from './context.js';
 import { doctor } from './doctor.js';
 import { headCommit, repositoryRoot } from './git.js';
@@ -21,24 +23,25 @@ import { createAdapter } from './providers.js';
 import type { AdapterFactory } from './providers.js';
 import { z } from 'zod';
 
-const help = `Agentic Flow M0-M3 foundation
+const help = `Agentic Flow M4 preview
   flow doctor
   flow init
   flow plan <goal> --provider <fake|claude|codex> --id <plan-id>
   flow approve <plan-id>
   flow status <plan-id>
   flow attest <plan-id> <check-id> [--task <task-id>] --confirm
-  flow build <plan-id> --provider <fake|claude|codex>
+  flow build <plan-id> --provider <fake|claude|codex> [--parallel 2]
   flow verify <plan-id> [--review --provider <fake|claude|codex>]
-  flow resume <plan-id> [--provider <fake|claude|codex>]
+  flow resume <plan-id> [--provider <fake|claude|codex>] [--parallel 2]
   flow discover
   flow context <plan-id> <task-id>
 
 Fake planning demonstrates validation and approval; it does not implement the goal.
 claude and codex run only from providers.<id> in .flow/config.json (changing it invalidates approval).
-Real providers are untested live; the CLI never starts one in tests.
+Real providers use pinned native prerequisites; the CLI never starts one in tests.
 Attest records that a person completed every item of a manual check's checklist.
-Build runs approved tasks one at a time and commits each verified task from Flow.
+Build runs approved tasks sequentially unless --parallel 2 is explicitly set in
+an approved maxParallel=2 configuration. Parallel workers use separate worktrees.
 Verify needs a built plan and manual attestations at HEAD, re-runs every process check,
 optionally reviews the diff read-only, then completes or blocks. Sensitive plans need --review.
 Discover and context show the project profile and a task's composed prompt; no model is called.
@@ -65,6 +68,7 @@ export async function runCli(args: readonly string[], cwd: string, deps: CliDeps
   let taskId: string | null = null;
   let provider: string | undefined;
   let review = false;
+  let parallel = false;
   if (command === 'attest') {
     const usage = 'Usage: flow attest <plan-id> <check-id> [--task <task-id>] --confirm';
     const [planArg, checkArg, ...options] = rest;
@@ -87,9 +91,13 @@ export async function runCli(args: readonly string[], cwd: string, deps: CliDeps
     id = idSchema.parse(rest[0]);
     taskId = idSchema.parse(rest[1]);
   } else if (command === 'build') {
-    if (rest.length !== 3 || rest[1] !== '--provider') throw new Error('Usage: flow build <plan-id> --provider <id>');
+    if ((rest.length !== 3 && rest.length !== 5) || rest[1] !== '--provider'
+      || (rest.length === 5 && (rest[3] !== '--parallel' || rest[4] !== '2'))) {
+      throw new Error('Usage: flow build <plan-id> --provider <id> [--parallel 2]');
+    }
     id = idSchema.parse(rest[0]);
     provider = idSchema.parse(rest[2]);
+    parallel = rest.length === 5;
   } else if (command === 'verify') {
     const usage = 'Usage: flow verify <plan-id> [--review --provider <id>]';
     const [planArg, ...options] = rest;
@@ -104,11 +112,16 @@ export async function runCli(args: readonly string[], cwd: string, deps: CliDeps
     if (review !== (provider !== undefined)) throw new Error(usage);
     id = idSchema.parse(planArg);
   } else if (command === 'resume') {
-    if (rest.length !== 1 && (rest.length !== 3 || rest[1] !== '--provider')) {
-      throw new Error('Usage: flow resume <plan-id> [--provider <id>]');
-    }
+    const usage = 'Usage: flow resume <plan-id> [--provider <id>] [--parallel 2]';
+    if (rest.length < 1) throw new Error(usage);
     id = idSchema.parse(rest[0]);
-    if (rest.length === 3) provider = idSchema.parse(rest[2]);
+    for (let index = 1; index < rest.length; index += 2) {
+      if (rest[index] === '--provider' && provider === undefined && rest[index + 1] !== undefined) {
+        provider = idSchema.parse(rest[index + 1]);
+      } else if (rest[index] === '--parallel' && !parallel && rest[index + 1] === '2') {
+        parallel = true;
+      } else throw new Error(usage);
+    }
   } else if (command === 'plan') {
     if (rest.length !== 5 || rest[1] !== '--provider' || rest[3] !== '--id') {
       throw new Error('Usage: flow plan <goal> --provider <id> --id <plan-id>');
@@ -181,13 +194,20 @@ export async function runCli(args: readonly string[], cwd: string, deps: CliDeps
         ...(result.review === undefined ? {} : { review: result.review }),
       };
     };
+    const stored = async (name: string, parse: (input: unknown) => unknown) => {
+      try { return hash(parse(await store.read(name))); } catch { return 'unreadable'; }
+    };
+    const bindings = async () => ({
+      planHash: await stored(`plans/${planId}.json`, input => planSchema.parse(input)),
+      configHash: await stored('config.json', input => configSchema.parse(input)),
+    });
+    const waveName = `waves/${planId}.json`;
+    const loadWave = async (): Promise<WaveCheckpoint | null> =>
+      await store.exists(waveName) ? await store.read(waveName) as WaveCheckpoint : null;
     const build = async (state: State, plan: Plan, config: Config, resuming: boolean) => {
       if (provider === undefined && state.tasks.some(task => task.status !== 'verified')) {
         throw new Error('Resume needs --provider to continue build tasks');
       }
-      const stored = async (name: string, parse: (input: unknown) => unknown) => {
-        try { return hash(parse(await store.read(name))); } catch { return 'unreadable'; }
-      };
       const final = await runBuild(state, plan, config, {
         git: {
           head: () => repository.head(root), branch: () => repository.branch(root),
@@ -196,20 +216,66 @@ export async function runCli(args: readonly string[], cwd: string, deps: CliDeps
         },
         adapter: provider === undefined ? new FakeAdapter([]) : adapterFor(deps, provider, config), root,
         runCheck: processCheck,
-        bindings: async () => ({
-          planHash: await stored(`plans/${planId}.json`, input => planSchema.parse(input)),
-          configHash: await stored('config.json', input => configSchema.parse(input)),
-        }),
+        bindings,
         isConfined: async file => { try { await confinedPath(root, file); return true; } catch { return false; } },
         compose: async (task, current) => (await composeBuildContext(root, store, plan, config, task, current)).prompt,
         save: next => saveState(store, planId, next), now: () => new Date().toISOString(), signal: abort.signal,
       }, resuming);
       return { status: final.status, tasks: final.tasks, stop: final.stop };
     };
+    const buildParallel = async (state: State, plan: Plan, config: Config) => {
+      if (config.execution.maxParallel !== 2) throw new Error('Parallel build needs an approved maxParallel=2 configuration');
+      let current = state;
+      const adapter = provider === undefined ? undefined : adapterFor(deps, provider, config);
+      let probed = false;
+      for (;;) {
+        const saved = await loadWave();
+        const resumeWave = saved?.planId === planId && saved.baseCommit === current.expectedHead ? saved : undefined;
+        if (resumeWave?.status === 'blocked') {
+          if (current.status === 'running') {
+            current = block(current, plan, { reason: resumeWave.stop?.reason ?? 'blocked', taskId: null,
+              detail: resumeWave.stop?.detail ?? 'Parallel wave stopped; inspect retained worktrees' }, new Date().toISOString());
+            await saveState(store, planId, current);
+          }
+          return { status: current.status, tasks: current.tasks, stop: current.stop };
+        }
+        const mayCall = resumeWave === undefined || resumeWave.status === 'allocating'
+          || (resumeWave.status === 'running' && resumeWave.workers.some(worker => worker.status === 'allocated'));
+        if (mayCall && current.tasks.some(task => task.status !== 'verified')) {
+          if (adapter === undefined) throw new Error('Resume needs --provider to continue parallel build tasks');
+          if (!probed) {
+            const capabilities = await adapter.probe();
+            if (!capabilities.workspaceSandbox) throw new Error('Parallel build needs native workspace sandbox readiness');
+            probed = true;
+          }
+        }
+        const result = await runParallelWave(current, plan, config, {
+          primaryRoot: root, adapterFor: () => adapter ?? new FakeAdapter([]), bindings,
+          compose: async (task, checkpoint, workerRoot) =>
+            (await composeBuildContext(workerRoot, store, plan, config, task, checkpoint)).prompt,
+          load: loadWave, save: checkpoint => store.write(waveName, checkpoint),
+          saveState: next => saveState(store, planId, next),
+          now: () => new Date().toISOString(), signal: abort.signal,
+        }, { optIn: true, ...(resumeWave === undefined ? {} : { resume: resumeWave }) });
+        current = result.state;
+        if (result.checkpoint?.status === 'blocked') {
+          current = block(current, plan, { reason: result.checkpoint.stop?.reason ?? 'blocked', taskId: null,
+            detail: result.checkpoint.stop?.detail ?? 'Parallel wave stopped; inspect retained worktrees' }, new Date().toISOString());
+          await saveState(store, planId, current);
+          return { status: current.status, tasks: current.tasks, stop: current.stop };
+        }
+        if (current.status === 'built') return { status: current.status, tasks: current.tasks, stop: null };
+      }
+    };
     if (command === 'verify' || command === 'build') {
       const { config, plan, state } = await load();
       assertBinding(state, plan, config, head);
-      return command === 'verify' ? verify(state, plan, config, false) : build(state, plan, config, false);
+      if (command === 'verify') return verify(state, plan, config, false);
+      const saved = await loadWave();
+      if (!parallel && saved?.planId === planId && saved.baseCommit === state.expectedHead) {
+        throw new Error('A parallel checkpoint exists at this HEAD; use flow resume --parallel 2');
+      }
+      return parallel ? buildParallel(state, plan, config) : build(state, plan, config, false);
     }
     if (command === 'resume') {
       const { config, plan } = await load();
@@ -217,7 +283,10 @@ export async function runCli(args: readonly string[], cwd: string, deps: CliDeps
       // Check the approved content before considering a Git reconciliation. Only an
       // exact Flow commit directly after expectedHead can repair the crash window.
       assertBinding(state, plan, config, state.expectedHead);
-      const recovered = reconcile(state, plan, await repository.observe(root), new Date().toISOString());
+      const savedWave = await loadWave();
+      const activeWave = savedWave?.planId === planId && savedWave.baseCommit === state.expectedHead;
+      if (activeWave && !parallel) throw new Error('A parallel checkpoint exists at this HEAD; use flow resume --parallel 2');
+      const recovered = activeWave ? state : reconcile(state, plan, await repository.observe(root), new Date().toISOString());
       if (recovered !== state) {
         const task = state.tasks.find(item => item.status === 'built');
         const owned = plan.tasks.find(item => item.id === task?.id)?.owns ?? [];
@@ -245,7 +314,7 @@ export async function runCli(args: readonly string[], cwd: string, deps: CliDeps
       if (state.status === 'built' || state.status === 'verifying' || stoppedVerify) {
         return verify(state, plan, config, true);
       }
-      return build(state, plan, config, true);
+      return parallel ? buildParallel(state, plan, config) : build(state, plan, config, true);
     }
     if (command === 'approve') {
       const { config, plan, state } = await load();
