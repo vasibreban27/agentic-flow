@@ -22,6 +22,7 @@
         "start-task",
         "task-built",
         "task-verified",
+        "integrate-wave",
         "block",
         "finish-build",
         "start-verify",

@@ -142,6 +142,38 @@ export function taskVerified(state: State, plan: Plan, taskId: string, commit: s
   return verify(state, plan, taskId, commit, now, 'task-verified');
 }
 
+// A parallel wave is one durable state event. Its Git commits and worker
+// evidence are recorded separately before this transition is applied.
+export function integratedWave(
+  state: State, plan: Plan, commits: readonly { taskId: string; commit: string }[],
+  evidence: readonly State['evidence'][number][], now: string,
+): State {
+  requireStatus('integrate-wave', state, ['running']);
+  if (commits.length < 1 || commits.length > 2 || state.tasks.some(task => task.status === 'running' || task.status === 'built')) {
+    fail('integrate-wave', state, null, 'invalid wave');
+  }
+  const ids = commits.map(item => item.taskId);
+  if (new Set(ids).size !== ids.length || ids.some((id, index) => plan.tasks.findIndex(task => task.id === id)
+    <= (index === 0 ? -1 : plan.tasks.findIndex(task => task.id === ids[index - 1])))) {
+    fail('integrate-wave', state, null, 'commits must follow plan order');
+  }
+  for (const { taskId } of commits) {
+    const progress = find('integrate-wave', state, taskId);
+    const task = plan.tasks.find(item => item.id === taskId)!;
+    if (progress.status !== 'pending' && progress.status !== 'blocked') fail('integrate-wave', state, taskId, 'task already ran');
+    if (task.dependsOn.some(id => state.tasks.find(item => item.id === id)?.status !== 'verified')) {
+      fail('integrate-wave', state, taskId, 'dependencies were not verified before dispatch');
+    }
+  }
+  const byId = new Map(commits.map(item => [item.taskId, item.commit]));
+  const tasks = state.tasks.map(task => byId.has(task.id)
+    ? { ...task, status: 'verified' as const, attempts: task.attempts + 1, commit: byId.get(task.id)! } : task);
+  const next = step(state, plan, now, 'integrate-wave', {
+    tasks, expectedHead: commits.at(-1)!.commit,
+  }, null);
+  return stateSchema.parse({ ...next, evidence: [...next.evidence, ...evidence] });
+}
+
 export function block(
   state: State, plan: Plan, input: { reason: StopReason; taskId: string | null; detail: string }, now: string,
 ): State {
