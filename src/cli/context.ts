@@ -1,11 +1,15 @@
 import {
-  composeContext, composePlanContext, composeReviewContext, planOutputRules, reviewOutputRules, taskOutputRules,
+  composeContext, composeDiffReviewContext, composePlanContext, composeReviewContext, diffReviewOutputRules,
+  planOutputRules, reviewOutputRules, taskOutputRules,
 } from '../core/context/compose.js';
 import type { ComposedContext } from '../core/context/compose.js';
 import type { Config, Plan, PlanTask, State } from '../core/contracts/schemas.js';
+import { shortcuts } from '../core/policy/shortcuts.js';
+import type { PlanMode } from '../core/policy/shortcuts.js';
 import { loadRole, loadShared, loadSkill } from '../infrastructure/assets/load.js';
 import { readExcerpts, readInstructions } from '../infrastructure/context/excerpts.js';
 import { discover } from '../infrastructure/discovery/scan.js';
+import type { ReviewDiff } from '../infrastructure/git/review-diff.js';
 import type { JsonStore } from '../infrastructure/filesystem/json-store.js';
 
 // The build prompt for one task: shared policy, the task's role, the build skill, then
@@ -41,19 +45,34 @@ const kindRules = [
 // The planning prompt: shared policy, planner role, plan skill and the goal, with the rules Flow
 // enforces spelled out, then discovery and project instructions as optional redacted material.
 export async function composePlanningContext(root: string, store: JsonStore, config: Config, goal: string,
-  planId: string, baseCommit: string): Promise<ComposedContext> {
+  planId: string, baseCommit: string, mode: PlanMode = 'plan'): Promise<ComposedContext> {
+  const shortcut = mode === 'plan' ? undefined : shortcuts[mode];
   const profile = await discover(root, store);
   const checks = Object.entries(config.checks).map(([id, check]) => ({
     id, evidence: check.evidence.type, ...(check.evidence.type === 'manual' ? { checklist: check.evidence.checklist } : {}),
   }));
   return composePlanContext({
-    shared: await loadShared(), role: await loadRole('planner'), skill: await loadSkill('plan'), goal,
+    shared: await loadShared(), role: await loadRole('planner'), skill: await loadSkill(mode), goal,
     constraints: {
-      planId, baseCommit, schemaVersion: 2, kinds: kindRules, checks, protectedBranches: config.branches.protected,
+      planId, baseCommit, schemaVersion: 2,
+      kinds: shortcut === undefined ? kindRules : kindRules.filter(rule => rule.kind === 'implement'), checks, protectedBranches: config.branches.protected,
       pathRules: 'repository-relative with forward slashes and no trailing slash; readFirst lists files; no protected paths (.git, .flow, .claude, .github, a root hooks folder, .env*, keys, AGENTS.md, CLAUDE.md); no two tasks own the same path',
-      limits: { maxTasks: 256 },
+      limits: { maxTasks: shortcut?.maxTasks ?? 256 },
     },
-    outputRules: planOutputRules, profile, instructions: await readInstructions(root, profile),
+    outputRules: shortcut === undefined ? planOutputRules : `${planOutputRules} ${shortcut.rules}`, profile, instructions: await readInstructions(root, profile),
+    targetTokens: config.execution.targetContextTokens,
+  });
+}
+
+// The prompt for a diff that has no Flow plan.
+export async function composeDiffReviewerContext(root: string, store: JsonStore, config: Config, id: string,
+  diff: ReviewDiff): Promise<ComposedContext> {
+  const profile = await discover(root, store);
+  const { source, base, head, files, excluded, untracked } = diff;
+  return composeDiffReviewContext({
+    shared: await loadShared(), role: await loadRole('reviewer'), skill: await loadSkill('review'),
+    request: { id, source, base, head, files, excluded, untracked }, diff: diff.text, diffTruncated: diff.truncated,
+    outputRules: diffReviewOutputRules, profile, instructions: await readInstructions(root, profile),
     targetTokens: config.execution.targetContextTokens,
   });
 }

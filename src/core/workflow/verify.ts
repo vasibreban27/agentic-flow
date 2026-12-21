@@ -1,16 +1,12 @@
-import { z } from 'zod';
+import type { z } from 'zod';
 import type { ProviderAdapter } from '../contracts/adapter.js';
-import { executeValidated } from '../contracts/execute.js';
-import { reviewReportSchema } from '../contracts/schemas.js';
 import type { Check, Config, Plan, State, StopReason, Usage, evidenceRecordSchema } from '../contracts/schemas.js';
 import { findAttestation } from '../state/evidence.js';
+import { callReviewer, isBlocking, reviewDiffLimit } from './review.js';
+import type { ReviewReport, Severity } from './review.js';
 import { block, complete, resumeVerify, startVerify, verifyPassed } from './transitions.js';
 
 type EvidenceRecord = z.infer<typeof evidenceRecordSchema>;
-type ReviewReport = z.infer<typeof reviewReportSchema>;
-type Severity = ReviewReport['findings'][number]['severity'];
-
-export const reviewDiffLimit = 256 * 1024;
 
 export interface VerifyPorts {
   git: {
@@ -136,23 +132,14 @@ export async function runVerify(state: State, plan: Plan, config: Config, ports:
   let review: VerifyResult['review'];
   if (ports.adapter !== undefined) {
     const { text, truncated } = await ports.git.diff(plan.baseCommit, head, reviewDiffLimit);
-    const result = await executeValidated(ports.adapter, {
-      runId: plan.id, taskId: 'review', role: 'reviewer', tier: config.routing.reviewer, cwd: ports.root,
-      prompt: await ports.composeReview(current, text, truncated),
-      outputSchema: z.toJSONSchema(reviewReportSchema, { target: 'draft-7' }) as Record<string, unknown>, access: 'read-only',
-      timeoutMs: config.execution.taskTimeoutMinutes * 60_000, allowedMcpServers: [],
-    }, reviewReportSchema, ports.signal);
-    if (result.status !== 'ok') {
-      return stop('blocked', `Reviewer call ${result.status}${result.errorCode ? ` (${result.errorCode})` : ''}`);
-    }
-    const report = reviewReportSchema.parse(result.output);
-    if (report.taskId !== plan.id) return stop('blocked', `Review report is for ${report.taskId}, expected ${plan.id}`);
-    const findings: Record<Severity, number> = { low: 0, medium: 0, high: 0, critical: 0 };
-    for (const finding of report.findings) findings[finding.severity] += 1;
-    review = { findings, report: await ports.saveReport({ report, usage: result.usage }) };
+    const prompt = await ports.composeReview(current, text, truncated);
+    const answer = await callReviewer(ports.adapter, config, plan.id, ports.root, prompt, ports.signal);
+    if (answer.error !== undefined) return stop('blocked', answer.error);
+    const { report, findings, usage } = answer;
+    review = { findings, report: await ports.saveReport({ report, usage }) };
     const afterReview = await unchanged();
     if (afterReview !== null) return stop('scope', afterReview, review);
-    const blocking = report.findings.filter(finding => finding.severity === 'high' || finding.severity === 'critical');
+    const blocking = report.findings.filter(isBlocking);
     if (blocking.length > 0) {
       const listed = blocking.map(finding => `${finding.severity} ${finding.file}: ${finding.reason.replace(/\s+/g, ' ')}`).join('; ');
       return stop('decision', `Review found ${blocking.length} blocking finding(s): ${listed}`, review);

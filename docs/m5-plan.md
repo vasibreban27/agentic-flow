@@ -9,6 +9,7 @@ Source of scope: the M5 row in `docs/AGENTIC_FLOW_MVP.md` and section 13.
 | Call and run-time limits in sequential builds | implemented |
 | Dependency links and ignored check output in parallel worktrees | implemented |
 | Nested `hooks/` source folders | implemented |
+| `flow debug`, `flow refactor`, `flow review` | implemented |
 | MCP configuration | blocked gate, [ADR 0005](decisions/0005-mcp-blocked-gate.md) |
 | CLI guide | [user-guide.md](user-guide.md) |
 | Live cross-provider smoke | see [M5 pilot](m5-pilot.md) |
@@ -46,7 +47,20 @@ Only a root `hooks/` folder is protected by name, plus `.husky` and `.githooks`
 anywhere. Independently, Flow refuses to commit any file inside the effective Git
 hooks directory, including one set through `core.hooksPath`.
 
+## Shortcuts and standalone review
+
+- `flow debug` and `flow refactor` are planning calls with their own skill. They
+  store an ordinary draft; approve, build, verify and resume are unchanged.
+- Flow enforces the size: one task for debug, at most four for refactor, only
+  `implement` tasks, and a process check on each. The planner is read-only, so a
+  debug plan states a cause from reading the code, not from a reproduction. Flow
+  does not check that a regression test failed before the fix.
+- `flow review` needs no plan. It reviews tracked changes against HEAD or, with
+  `--base`, the commits since the fork point. Changed protected files are named
+  but never sent; untracked files are listed as not reviewed. If the repository
+  changes during the call, no report is stored. It reports findings and changes no
+  plan state.
+
 ## Not in M5
 
-`flow debug`, `flow refactor` and a standalone `flow review`; cleanup of retained
-worktrees; native Windows provider execution; packaging.
+Cleanup of retained worktrees; native Windows provider execution; packaging.

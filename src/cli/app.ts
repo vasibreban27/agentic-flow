@@ -3,10 +3,12 @@ import type { Check, Config, Plan, State } from '../core/contracts/schemas.js';
 import { configSchema, defaultConfig, idSchema, parseState, planSchema } from '../core/contracts/schemas.js';
 import { executeValidated } from '../core/contracts/execute.js';
 import { assertUnprotected, confinedPath } from '../core/policy/paths.js';
+import { assertShortcutPlan, assertShortcutReady } from '../core/policy/shortcuts.js';
 import { validateConfig, validatePlan } from '../core/policy/validate.js';
 import { approve, assertBinding, draftState, hash } from '../core/state/approval.js';
 import { attest } from '../core/state/evidence.js';
 import { runBuild } from '../core/workflow/build.js';
+import { callReviewer, isBlocking, reviewDiffLimit } from '../core/workflow/review.js';
 import { runVerify } from '../core/workflow/verify.js';
 import { summarizeUsage } from '../core/usage/summary.js';
 import { block, complete, reconcile } from '../core/workflow/transitions.js';
@@ -15,10 +17,11 @@ import { CallLedger, readLedger } from '../infrastructure/filesystem/usage-ledge
 import { saveState } from '../infrastructure/filesystem/journal.js';
 import { JsonStore } from '../infrastructure/filesystem/json-store.js';
 import { discover } from '../infrastructure/discovery/scan.js';
+import { readReviewDiff } from '../infrastructure/git/review-diff.js';
 import * as repository from '../infrastructure/git/repository.js';
 import { runParallelWave } from '../infrastructure/git/parallel-wave.js';
 import type { WaveCheckpoint } from '../infrastructure/git/parallel-wave.js';
-import { composeBuildContext, composePlanningContext, composeReviewerContext } from './context.js';
+import { composeBuildContext, composeDiffReviewerContext, composePlanningContext, composeReviewerContext } from './context.js';
 import { doctor } from './doctor.js';
 import { headCommit, repositoryRoot } from './git.js';
 import { createAdapter } from './providers.js';
@@ -29,6 +32,9 @@ const help = `Agentic Flow
   flow doctor
   flow init
   flow plan <goal> --provider <fake|claude|codex> --id <plan-id>
+  flow debug <problem> --provider <claude|codex> --id <plan-id>
+  flow refactor <goal> --provider <claude|codex> --id <plan-id>
+  flow review --provider <claude|codex> [--base <branch|commit>]
   flow approve <plan-id>
   flow status <plan-id>
   flow usage <plan-id>
@@ -39,6 +45,9 @@ const help = `Agentic Flow
   flow discover
   flow context <plan-id> <task-id>
 
+Debug creates a one-task bugfix plan with a regression test; refactor creates at most 4 tasks
+that keep behavior. Both need a process check and use the same approve, build and verify steps.
+Review reads tracked changes against HEAD, or this branch since --base, and needs no plan.
 Fake planning demonstrates validation and approval; it does not implement the goal.
 claude and codex run only from providers.<id> in .flow/config.json (changing it invalidates approval).
 Real providers use pinned native prerequisites; the CLI never starts one in tests.
@@ -64,7 +73,7 @@ export async function runCli(args: readonly string[], cwd: string, deps: CliDeps
     if (rest.length) throw new Error('doctor takes no arguments');
     return doctor(cwd);
   }
-  if (!['init', 'plan', 'approve', 'status', 'usage', 'attest', 'build', 'verify', 'resume', 'discover', 'context'].includes(command)) throw new Error(`Unknown or unavailable command: ${command}`);
+  if (!['init', 'plan', 'debug', 'refactor', 'review', 'approve', 'status', 'usage', 'attest', 'build', 'verify', 'resume', 'discover', 'context'].includes(command)) throw new Error(`Unknown or unavailable command: ${command}`);
   if ((command === 'init' || command === 'discover') && rest.length) throw new Error(`${command} takes no arguments`);
   let id: string | undefined;
   let goal: string | undefined;
@@ -72,6 +81,8 @@ export async function runCli(args: readonly string[], cwd: string, deps: CliDeps
   let taskId: string | null = null;
   let provider: string | undefined;
   let review = false;
+  let baseRef: string | undefined;
+  const mode = command === 'debug' || command === 'refactor' ? command : 'plan';
   let parallel = false;
   if (command === 'attest') {
     const usage = 'Usage: flow attest <plan-id> <check-id> [--task <task-id>] --confirm';
@@ -126,9 +137,16 @@ export async function runCli(args: readonly string[], cwd: string, deps: CliDeps
         parallel = true;
       } else throw new Error(usage);
     }
-  } else if (command === 'plan') {
+  } else if (command === 'review') {
+    if ((rest.length !== 2 && rest.length !== 4) || rest[0] !== '--provider' || (rest.length === 4 && rest[2] !== '--base')) {
+      throw new Error('Usage: flow review --provider <id> [--base <branch|commit>]');
+    }
+    provider = idSchema.parse(rest[1]);
+    baseRef = rest[3];
+    id = `review-${new Date().toISOString().replace(/[^0-9]/g, '')}`;
+  } else if (command === 'plan' || command === 'debug' || command === 'refactor') {
     if (rest.length !== 5 || rest[1] !== '--provider' || rest[3] !== '--id') {
-      throw new Error('Usage: flow plan <goal> --provider <id> --id <plan-id>');
+      throw new Error(`Usage: flow ${command} <${command === 'debug' ? 'problem' : 'goal'}> --provider <id> --id <plan-id>`);
     }
     goal = rest[0];
     provider = idSchema.parse(rest[2]);
@@ -353,15 +371,42 @@ export async function runCli(args: readonly string[], cwd: string, deps: CliDeps
       return { attestation: next.attestations.at(-1), status: next.status };
     }
     const config = await validateConfig(await store.read('config.json'), root);
+    if (command === 'review') {
+      const adapter = metered(provider ?? '', config);
+      const diff = await readReviewDiff(root, baseRef, reviewDiffLimit);
+      const { source, base, files, excluded, untracked, truncated } = diff;
+      if (files.length === 0) {
+        throw new Error(`Nothing to review: no reviewable tracked changes${excluded.length + untracked.length > 0
+          ? ` (${excluded.length} protected, ${untracked.length} untracked file(s) skipped)` : ''}`);
+      }
+      const before = hash({ diff, changes: await repository.changes(root) });
+      const { prompt } = await composeDiffReviewerContext(root, store, config, planId, diff);
+      const answer = await callReviewer(adapter, config, planId, root, prompt, abort.signal);
+      if (answer.error !== undefined) throw new Error(answer.error);
+      const after = hash({ diff: await readReviewDiff(root, baseRef, reviewDiffLimit), changes: await repository.changes(root) });
+      if (after !== before) throw new Error('The repository changed during the review; no report was stored');
+      const { report, usage } = answer;
+      const name = `reports/${planId}.json`;
+      const scope = { source, base, head: diff.head, files, excluded, untracked, truncated };
+      await store.write(name, { scope, report, usage });
+      return {
+        id: planId, ...scope, counts: answer.findings, blocking: report.findings.some(isBlocking),
+        findings: report.findings, report: `.flow/${name}`, usage,
+      };
+    }
     if (await store.exists(`plans/${planId}.json`) || await store.exists(`state/${planId}.json`)) {
       throw new Error('Plan id already exists; use a new id');
     }
     const chosen = provider ?? 'fake';
+    if (mode !== 'plan') {
+      if (chosen === 'fake' && deps.adapter === undefined) throw new Error(`flow ${mode} needs a real provider; the fake one only demonstrates planning`);
+      assertShortcutReady(mode, config);
+    }
     if (chosen !== 'fake' || deps.adapter !== undefined) {
       // Flow owns schemaVersion, id and baseCommit: they are overwritten below, before validation,
       // so a model can neither pick another plan id nor claim another base.
       const adapter = metered(chosen, config);
-      const context = await composePlanningContext(root, store, config, goal ?? '', planId, head);
+      const context = await composePlanningContext(root, store, config, goal ?? '', planId, head, mode);
       const result = await executeValidated(adapter, {
         runId: planId, taskId: 'plan', role: 'planner', tier: config.routing.planner, cwd: root, prompt: context.prompt,
         outputSchema: z.toJSONSchema(planSchema, { target: 'draft-7' }), access: 'read-only',
@@ -373,6 +418,7 @@ export async function runCli(args: readonly string[], cwd: string, deps: CliDeps
       const trim = (paths: string[]) => paths.map(file => file.replace(/([^/])\/$/, '$1'));
       const tasks = proposed.tasks.map(task => ({ ...task, owns: trim(task.owns), readFirst: trim(task.readFirst) }));
       const plan = await validatePlan({ ...proposed, tasks, schemaVersion: 2, id: planId, baseCommit: head }, config, root);
+      if (mode !== 'plan') assertShortcutPlan(mode, plan, config);
       const state = draftState(plan, config, new Date().toISOString());
       await store.write(`plans/${planId}.json`, plan);
       await saveState(store, planId, state);
