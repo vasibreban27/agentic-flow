@@ -4,7 +4,6 @@ import { describe, expect, it } from 'vitest';
 import type { AgentExecutionResult, AgentRequest, ProviderAdapter } from '../src/core/contracts/adapter.js';
 import { configSchema, planSchema, unknownUsage } from '../src/core/contracts/schemas.js';
 import type { Check, Config, Plan, State } from '../src/core/contracts/schemas.js';
-import { confinedPath } from '../src/core/policy/paths.js';
 import { approve, draftState, hash } from '../src/core/state/approval.js';
 import { runBuild } from '../src/core/workflow/build.js';
 import type { BuildPorts } from '../src/core/workflow/build.js';
@@ -92,7 +91,7 @@ async function harness(setup: Setup = {}) {
       planHash: hash(planSchema.parse(await store.read(`plans/${planned.id}.json`))),
       configHash: hash(configSchema.parse(await store.read('config.json'))),
     }),
-    isConfined: async file => { try { await confinedPath(root, file); return true; } catch { return false; } },
+    isConfined: file => repository.isCommittable(root, file),
     compose: async (task, current) => `COMPOSED ${task.id} at seq ${current.seq}`,
     save: next => saveState(store, planned.id, next), now: () => testNow, signal: new AbortController().signal,
     ...over,
@@ -292,6 +291,36 @@ describe('runBuild with real Git', { timeout: 180_000 }, () => {
       expect(final.tasks[0]?.status).toBe('blocked');
       expect(await git(h.root, ['status', '--porcelain'])).not.toBe('');
     });
+    it('with a limit stop when the call budget is spent, before any call', async () => {
+      const h = await harness();
+      let called = 0;
+      const final = await run(h, worker(async () => { called += 1; }), { spentCalls: async () => h.config.execution.maxAgentCalls });
+      expect(final).toMatchObject({ status: 'blocked', stop: { reason: 'limit', taskId: null }, tasks: [{ status: 'pending' }, { status: 'pending' }] });
+      expect(final.stop?.detail).toContain('Agent call limit');
+      expect(called).toBe(0);
+    });
+    it('between tasks when the run window ends, and resumes with a new window', async () => {
+      const h = await harness();
+      let clock = 0;
+      const requests: AgentRequest[] = [];
+      const work = worker(async request => {
+        await put(h.root, request.taskId === 'T1' ? 'src/one.ts' : 'src/two.ts');
+        clock += 40 * 60_000;
+      }, requests);
+      const config = configSchema.parse({ ...h.config, execution: { ...h.config.execution, maxRunMinutes: 40 } });
+      const final = await run(h, work, { monotonicMs: () => clock, bindings: async () => ({ planHash: h.state.planHash, configHash: h.state.configHash }) }, config);
+      expect(final).toMatchObject({ status: 'blocked', stop: { reason: 'blocked', taskId: null }, tasks: [{ status: 'verified' }, { status: 'pending' }] });
+      expect(final.stop?.detail).toContain('Run time limit');
+      const resumed = await runBuild(final, h.plan, config, h.ports(work, { monotonicMs: () => clock }), true);
+      expect(resumed.status).toBe('built');
+    });
+    it('caps a provider call at the time left in the run window', async () => {
+      const h = await harness();
+      const requests: AgentRequest[] = [];
+      const config = configSchema.parse({ ...h.config, execution: { ...h.config.execution, maxRunMinutes: 2 } });
+      await run(h, worker(async () => {}, requests), { monotonicMs: () => 0 }, config);
+      expect(requests[0]?.timeoutMs).toBe(2 * 60_000);
+    });
     it('with a limit stop when attempts are exhausted', async () => {
       const h = await harness();
       const strict = { ...h.config, execution: { ...h.config.execution, maxAttemptsPerTask: 0 } } as Config;
@@ -332,6 +361,12 @@ describe('runBuild with real Git', { timeout: 180_000 }, () => {
       ] } });
       await scoped(h, async () => { await put(h.root, 'docs/a.md'); await put(h.root, 'docs/.env.local'); }, /docs\/\.env\.local is a protected path/);
       expect(await cached(h.root)).toBe('');
+    });
+    it('for a file in the configured Git hooks directory', async () => {
+      const first = samplePlan().tasks[0]!;
+      const h = await harness({ plan: planSchema.parse({ ...samplePlan(), tasks: [{ ...first, owns: ['src'], checks: ['pass'] }] }) });
+      await git(h.root, ['config', 'core.hooksPath', 'src/hooks']);
+      await scoped(h, async () => { await put(h.root, 'src/hooks/pre-commit', '#!/bin/sh\n'); }, 'Git hook');
     });
     it('for a prefix that is not an owned directory', async () => {
       const h = await harness();

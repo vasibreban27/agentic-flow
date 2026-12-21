@@ -22,6 +22,8 @@ export interface TaskPorts {
   isConfined(path: string): Promise<boolean>;
   compose(task: PlanTask, state: State): Promise<string>;
   signal: AbortSignal;
+  // Time left in the run window; caps the provider call below its own timeout.
+  remainingMs?(): number;
 }
 
 export interface TaskHooks {
@@ -53,7 +55,8 @@ export async function executeTask(
     runId: plan.id, taskId: task.id, role: task.role, tier: task.tier, cwd: ports.root,
     prompt: await ports.compose(task, state),
     outputSchema: z.toJSONSchema(taskReportSchema, { target: 'draft-7' }) as Record<string, unknown>,
-    access: 'workspace-write', timeoutMs: config.execution.taskTimeoutMinutes * 60_000,
+    access: 'workspace-write',
+    timeoutMs: Math.max(1, Math.floor(Math.min(config.execution.taskTimeoutMinutes * 60_000, ports.remainingMs?.() ?? Infinity))),
     allowedMcpServers: [],
   }, taskReportSchema, ports.signal);
   if (result.status !== 'ok') {
@@ -74,7 +77,7 @@ export async function executeTask(
   for (const file of changed) {
     if (!owned(file, task.owns)) violations.push(`${file} is not owned by the task`);
     else if (protectedPath(file)) violations.push(`${file} is a protected path`);
-    else if (!await ports.isConfined(file)) violations.push(`${file} is a symlink or escapes the repository`);
+    else if (!await ports.isConfined(file)) violations.push(`${file} is a symlink, a Git hook or escapes the repository`);
   }
   if (violations.length > 0) return stop('scope', `Scope violation: ${violations.join('; ')}`);
   if (changed.length === 0) return stop('blocked', 'Task produced no changes');
@@ -97,7 +100,7 @@ export async function executeTask(
   for (const file of toCommit) {
     if (!owned(file, task.owns)) afterChecks.push(`${file} was changed by a check and is not owned by the task`);
     else if (protectedPath(file)) afterChecks.push(`${file} is a protected path`);
-    else if (!await ports.isConfined(file)) afterChecks.push(`${file} is a symlink or escapes the repository`);
+    else if (!await ports.isConfined(file)) afterChecks.push(`${file} is a symlink, a Git hook or escapes the repository`);
   }
   if (afterChecks.length > 0) {
     return stop('scope', `Scope violation after checks: ${afterChecks.join('; ')}; ignore check outputs in Git or own them`);

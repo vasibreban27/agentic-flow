@@ -8,11 +8,19 @@ import { defaultConfig, samplePlan, tempRoot } from './helpers.js';
 it.each(['../escape', '/tmp/file', 'C:/secret', 'C:\\secret', 'src/../../file', 'src\\file',
   'src/./file', 'src//file', 'src/file:stream', 'src/CON.txt', 'src/file.', 'src/file ', 'src/\0file',
   '.env', 'src/.env.example', '.git/config', '.flow/config.json', '.github/workflows/ci.yml',
-  '.codex/config.toml', 'keys/id_rsa', 'cert.pem', 'src/AGENTS.md', '.claude.json', '.npmrc', '.mcp.json'])('rejects unsafe plan path %s', async input => {
+  '.codex/config.toml', 'keys/id_rsa', 'cert.pem', 'src/AGENTS.md', '.claude.json', '.npmrc', '.mcp.json',
+  'hooks/pre-commit', '.husky/pre-commit', 'tools/.githooks/pre-commit'])('rejects unsafe plan path %s', async input => {
   const root = await tempRoot();
   const plan = samplePlan();
   await expect(validatePlan({ ...plan, tasks: [{ ...plan.tasks[0], owns: [input] }] }, defaultConfig(), root)).rejects.toThrow();
   await expect(validatePlan({ ...plan, tasks: [{ ...plan.tasks[0], readFirst: [input] }] }, defaultConfig(), root)).rejects.toThrow();
+});
+it('accepts nested source folders named hooks', async () => {
+  const plan = samplePlan();
+  await expect(validatePlan({ ...plan, tasks: [{ ...plan.tasks[0], owns: ['src/hooks/useThing.ts'] }] }, defaultConfig(), await tempRoot())).resolves.toBeTruthy();
+});
+it('refuses MCP servers instead of silently ignoring them', async () => {
+  await expect(validateConfig({ ...defaultConfig(), mcp: { enabledServers: ['docs'] } }, await tempRoot())).rejects.toThrow('not supported');
 });
 it('validates new files using existing ancestors and rejects symlink/junction escapes', async () => {
   const root = await tempRoot();

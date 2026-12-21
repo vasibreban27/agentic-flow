@@ -19,8 +19,10 @@ export function relativePath(input: string, allowRoot = false): string {
 }
 export function assertUnprotected(input: string): void {
   const parts = input.toLowerCase().split('/');
-  if (parts.some(part =>
-    ['.git', '.flow', '.claude', '.codex', '.aws', '.ssh', '.github', '.gitlab', '.azure', '.circleci', 'hooks'].includes(part)
+  // Nested `hooks` folders are ordinary source (React); a configured Git hooks
+  // directory is refused separately, wherever it is, before any Flow commit.
+  if (parts[0] === 'hooks' || parts.some(part =>
+    ['.git', '.flow', '.claude', '.codex', '.aws', '.ssh', '.github', '.gitlab', '.azure', '.circleci', '.husky', '.githooks'].includes(part)
     || part.startsWith('.env') || /\.(pem|key|p12|pfx)$/.test(part)
     || /^(id_rsa|id_ed25519|credentials|secrets)(\.|$)/.test(part)
     || ['agents.md', 'claude.md', '.claude.json', '.gitignore', '.gitmodules', '.npmrc', '.mcp.json', '.gitlab-ci.yml', 'jenkinsfile'].includes(part)

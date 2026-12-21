@@ -142,7 +142,7 @@ describe('M1 CLI in disposable repositories', { timeout: 60_000 }, () => {
     const preview = await runCli(['context', 'demo', 'T1'], root) as {
       prompt: string; included: string[]; omitted: string[]; overBudget: boolean; estimatedTokens: number;
     };
-    expect(preview.included.slice(0, 5)).toEqual(['policy', 'role', 'skill', 'task', 'output-rules']);
+    expect(preview.included.slice(0, 6)).toEqual(['policy', 'role', 'skill', 'task', 'checks', 'output-rules']);
     expect(preview.prompt).toContain('"owns":["example.txt"]');
     expect(preview.estimatedTokens).toBeGreaterThan(0);
     expect(await readFile(path.join(root, '.flow/state/demo.json'), 'utf8')).toBe(before);

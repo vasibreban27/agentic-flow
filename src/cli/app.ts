@@ -8,8 +8,10 @@ import { approve, assertBinding, draftState, hash } from '../core/state/approval
 import { attest } from '../core/state/evidence.js';
 import { runBuild } from '../core/workflow/build.js';
 import { runVerify } from '../core/workflow/verify.js';
+import { summarizeUsage } from '../core/usage/summary.js';
 import { block, complete, reconcile } from '../core/workflow/transitions.js';
 import { runCheck } from '../infrastructure/checks/run-check.js';
+import { CallLedger, readLedger } from '../infrastructure/filesystem/usage-ledger.js';
 import { saveState } from '../infrastructure/filesystem/journal.js';
 import { JsonStore } from '../infrastructure/filesystem/json-store.js';
 import { discover } from '../infrastructure/discovery/scan.js';
@@ -23,12 +25,13 @@ import { createAdapter } from './providers.js';
 import type { AdapterFactory } from './providers.js';
 import { z } from 'zod';
 
-const help = `Agentic Flow M4 preview
+const help = `Agentic Flow
   flow doctor
   flow init
   flow plan <goal> --provider <fake|claude|codex> --id <plan-id>
   flow approve <plan-id>
   flow status <plan-id>
+  flow usage <plan-id>
   flow attest <plan-id> <check-id> [--task <task-id>] --confirm
   flow build <plan-id> --provider <fake|claude|codex> [--parallel 2]
   flow verify <plan-id> [--review --provider <fake|claude|codex>]
@@ -44,6 +47,7 @@ Build runs approved tasks sequentially unless --parallel 2 is explicitly set in
 an approved maxParallel=2 configuration. Parallel workers use separate worktrees.
 Verify needs a built plan and manual attestations at HEAD, re-runs every process check,
 optionally reviews the diff read-only, then completes or blocks. Sensitive plans need --review.
+Usage lists every recorded provider call; unknown values are null and never estimated.
 Discover and context show the project profile and a task's composed prompt; no model is called.
 The fake provider refuses workspace-write access, so a CLI build blocks on the first
 task. Resume needs a provider only when more build work or a requested review remains.`;
@@ -60,7 +64,7 @@ export async function runCli(args: readonly string[], cwd: string, deps: CliDeps
     if (rest.length) throw new Error('doctor takes no arguments');
     return doctor(cwd);
   }
-  if (!['init', 'plan', 'approve', 'status', 'attest', 'build', 'verify', 'resume', 'discover', 'context'].includes(command)) throw new Error(`Unknown or unavailable command: ${command}`);
+  if (!['init', 'plan', 'approve', 'status', 'usage', 'attest', 'build', 'verify', 'resume', 'discover', 'context'].includes(command)) throw new Error(`Unknown or unavailable command: ${command}`);
   if ((command === 'init' || command === 'discover') && rest.length) throw new Error(`${command} takes no arguments`);
   let id: string | undefined;
   let goal: string | undefined;
@@ -166,6 +170,13 @@ export async function runCli(args: readonly string[], cwd: string, deps: CliDeps
     assertBinding(state, plan, config, await headCommit(root));
     return state;
   }
+  if (command === 'usage') {
+    // Read-only, like status, but it also works after the plan or HEAD changed.
+    const ledger = await readLedger(store, planId);
+    if (ledger.entries.length === 0 && !await store.exists(`plans/${planId}.json`)) throw new Error(`Unknown plan: ${planId}`);
+    const config = configSchema.safeParse(await store.read('config.json').catch(() => null));
+    return summarizeUsage(ledger, config.success ? config.data.execution.maxAgentCalls : null);
+  }
   return store.locked(async () => {
     if (command === 'context') {
       // A preview for a person: no model call, no state change; only the discovery cache may be written.
@@ -178,8 +189,13 @@ export async function runCli(args: readonly string[], cwd: string, deps: CliDeps
     const gitPorts = () => ({ head: () => repository.head(root), changes: () => repository.changes(root) });
     const processCheck = async (checkId: string, check: Check, taskId: string | null, commit: string) =>
       (await runCheck({ root, checkId, check, taskId, commit, now: () => new Date().toISOString(), signal: abort.signal })).record;
+    const ledgerFor = (config: Config) => new CallLedger(store, planId, config, () => new Date().toISOString());
+    const metered = (id: string, config: Config) => ledgerFor(config).meter(adapterFor(deps, id, config), id);
     const verify = async (state: State, plan: Plan, config: Config, resuming: boolean) => {
-      const adapter = provider === undefined ? undefined : adapterFor(deps, provider, config);
+      const adapter = provider === undefined ? undefined : metered(provider, config);
+      if (adapter !== undefined && await ledgerFor(config).spent() >= config.execution.maxAgentCalls) {
+        throw new Error(`Agent call limit reached (${config.execution.maxAgentCalls}); the review cannot run`);
+      }
       const reportName = `reports/${planId}-review.json`;
       const result = await runVerify(state, plan, config, {
         git: { ...gitPorts(), diff: (base, tip, maxBytes) => repository.diff(root, base, tip, maxBytes) },
@@ -214,10 +230,11 @@ export async function runCli(args: readonly string[], cwd: string, deps: CliDeps
           changes: () => repository.changes(root),
           commit: (paths, message) => repository.commit(root, paths, message),
         },
-        adapter: provider === undefined ? new FakeAdapter([]) : adapterFor(deps, provider, config), root,
+        adapter: provider === undefined ? new FakeAdapter([]) : metered(provider, config), root,
         runCheck: processCheck,
         bindings,
-        isConfined: async file => { try { await confinedPath(root, file); return true; } catch { return false; } },
+        isConfined: file => repository.isCommittable(root, file),
+        spentCalls: () => ledgerFor(config).spent(),
         compose: async (task, current) => (await composeBuildContext(root, store, plan, config, task, current)).prompt,
         save: next => saveState(store, planId, next), now: () => new Date().toISOString(), signal: abort.signal,
       }, resuming);
@@ -226,8 +243,9 @@ export async function runCli(args: readonly string[], cwd: string, deps: CliDeps
     const buildParallel = async (state: State, plan: Plan, config: Config) => {
       if (config.execution.maxParallel !== 2) throw new Error('Parallel build needs an approved maxParallel=2 configuration');
       let current = state;
-      const adapter = provider === undefined ? undefined : adapterFor(deps, provider, config);
+      const adapter = provider === undefined ? undefined : metered(provider, config);
       let probed = false;
+      const deadline = performance.now() + config.execution.maxRunMinutes * 60_000;
       for (;;) {
         const saved = await loadWave();
         const resumeWave = saved?.planId === planId && saved.baseCommit === current.expectedHead ? saved : undefined;
@@ -241,6 +259,9 @@ export async function runCli(args: readonly string[], cwd: string, deps: CliDeps
         }
         const mayCall = resumeWave === undefined || resumeWave.status === 'allocating'
           || (resumeWave.status === 'running' && resumeWave.workers.some(worker => worker.status === 'allocated'));
+        if (resumeWave === undefined && performance.now() > deadline && current.tasks.some(task => task.status !== 'verified')) {
+          throw new Error(`Run time limit reached (${config.execution.maxRunMinutes} min); flow resume --parallel 2 starts a new window`);
+        }
         if (mayCall && current.tasks.some(task => task.status !== 'verified')) {
           if (adapter === undefined) throw new Error('Resume needs --provider to continue parallel build tasks');
           if (!probed) {
@@ -253,6 +274,7 @@ export async function runCli(args: readonly string[], cwd: string, deps: CliDeps
           primaryRoot: root, adapterFor: () => adapter ?? new FakeAdapter([]), bindings,
           compose: async (task, checkpoint, workerRoot) =>
             (await composeBuildContext(workerRoot, store, plan, config, task, checkpoint)).prompt,
+          spentCalls: () => ledgerFor(config).spent(),
           load: loadWave, save: checkpoint => store.write(waveName, checkpoint),
           saveState: next => saveState(store, planId, next),
           now: () => new Date().toISOString(), signal: abort.signal,
@@ -338,7 +360,7 @@ export async function runCli(args: readonly string[], cwd: string, deps: CliDeps
     if (chosen !== 'fake' || deps.adapter !== undefined) {
       // Flow owns schemaVersion, id and baseCommit: they are overwritten below, before validation,
       // so a model can neither pick another plan id nor claim another base.
-      const adapter = adapterFor(deps, chosen, config);
+      const adapter = metered(chosen, config);
       const context = await composePlanningContext(root, store, config, goal ?? '', planId, head);
       const result = await executeValidated(adapter, {
         runId: planId, taskId: 'plan', role: 'planner', tier: config.routing.planner, cwd: root, prompt: context.prompt,
@@ -346,7 +368,11 @@ export async function runCli(args: readonly string[], cwd: string, deps: CliDeps
         timeoutMs: config.execution.taskTimeoutMinutes * 60_000, allowedMcpServers: [],
       }, planSchema, abort.signal);
       if (result.status !== 'ok') throw new Error(`Planner failed: ${result.status} (${result.errorCode ?? 'no error code'})`);
-      const plan = await validatePlan({ ...planSchema.parse(result.output), schemaVersion: 2, id: planId, baseCommit: head }, config, root);
+      const proposed = planSchema.parse(result.output);
+      // Models often write a directory as `tests/`. Only that spelling is normalized; all path policy still applies.
+      const trim = (paths: string[]) => paths.map(file => file.replace(/([^/])\/$/, '$1'));
+      const tasks = proposed.tasks.map(task => ({ ...task, owns: trim(task.owns), readFirst: trim(task.readFirst) }));
+      const plan = await validatePlan({ ...proposed, tasks, schemaVersion: 2, id: planId, baseCommit: head }, config, root);
       const state = draftState(plan, config, new Date().toISOString());
       await store.write(`plans/${planId}.json`, plan);
       await saveState(store, planId, state);

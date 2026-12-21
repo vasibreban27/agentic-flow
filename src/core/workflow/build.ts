@@ -8,6 +8,9 @@ type PlanTask = Plan['tasks'][number];
 export interface BuildPorts extends TaskPorts {
   save(state: State): Promise<void>;
   now(): string;
+  // Provider calls already spent on this plan (planning and review included).
+  spentCalls?(): Promise<number>;
+  monotonicMs?(): number;
 }
 
 const buildableKinds: ReadonlySet<PlanTask['kind']> = new Set<PlanTask['kind']>(['implement', 'docs', 'experiment']);
@@ -46,6 +49,9 @@ async function assertPreconditions(state: State, plan: Plan, config: Config, por
 
 export async function runBuild(state: State, plan: Plan, config: Config, ports: BuildPorts, resume = false): Promise<State> {
   await assertPreconditions(state, plan, config, ports, resume);
+  const clock = ports.monotonicMs ?? (() => performance.now());
+  const deadline = clock() + config.execution.maxRunMinutes * 60_000;
+  const taskPorts = { ...ports, remainingMs: () => deadline - clock() };
   let current = state;
   if (current.status === 'approved') {
     current = startRun(current, plan, ports.now());
@@ -66,7 +72,7 @@ export async function runBuild(state: State, plan: Plan, config: Config, ports: 
     }
   }
 
-  const stop = async (reason: StopReason, taskId: string, detail: string): Promise<State> => {
+  const stop = async (reason: StopReason, taskId: string | null, detail: string): Promise<State> => {
     current = block(current, plan, { reason, taskId, detail: cap(detail) }, ports.now());
     await ports.save(current);
     return current;
@@ -78,13 +84,22 @@ export async function runBuild(state: State, plan: Plan, config: Config, ports: 
     const task = plan.tasks.find(item => item.id === taskId);
     if (task === undefined) throw new Error(`Unknown task ${taskId}`);
 
+    const attempts = current.tasks.reduce((total, item) => total + item.attempts, 0);
+    const spent = Math.max(attempts, await ports.spentCalls?.() ?? 0);
+    if (spent >= config.execution.maxAgentCalls) {
+      return stop('limit', null, `Agent call limit reached (${spent} of ${config.execution.maxAgentCalls}); verified commits are kept, create a new plan for the rest`);
+    }
+    // A time stop is resumable: each build or resume gets its own window.
+    if (taskPorts.remainingMs() <= 0) {
+      return stop('blocked', null, `Run time limit reached (${config.execution.maxRunMinutes} min); flow resume starts a new window`);
+    }
     const headBefore = await ports.git.head();
     const branchBefore = await ports.git.branch();
     current = startTask(current, plan, config, taskId, ports.now());
     await ports.save(current);
     if (current.status === 'blocked') return current;
 
-    const outcome = await executeTask(current, plan, config, task, ports, { head: headBefore, branch: branchBefore }, {
+    const outcome = await executeTask(current, plan, config, task, taskPorts, { head: headBefore, branch: branchBefore }, {
       built: async () => {
         current = taskBuilt(current, plan, taskId, ports.now());
         await ports.save(current);

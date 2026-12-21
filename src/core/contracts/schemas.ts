@@ -76,6 +76,8 @@ export const configSchema = z.strictObject({
     maxRunMinutes: z.number().positive().max(1440),
     taskTimeoutMinutes: z.number().positive().max(1440),
     targetContextTokens: z.number().int().positive().max(100000),
+    // Git-ignored dependency directories (e.g. node_modules) linked into parallel worktrees.
+    worktreeLinks: z.array(z.string().min(1).max(1024)).max(16).optional(),
   }),
   checks: z.record(idSchema, checkSchema),
   mcp: z.strictObject({ enabledServers: ids }),
@@ -189,6 +191,20 @@ export function parseState(input: unknown): State {
   return stateSchema.parse(input);
 }
 
+// One entry per dispatched provider call. `started` without a result means the process was interrupted.
+export const usageLedgerSchema = z.strictObject({
+  schemaVersion: z.literal(1), planId: idSchema,
+  entries: z.array(z.strictObject({
+    seq: count, startedAt: z.iso.datetime(), phase: z.enum(['plan', 'task', 'review']), taskId: idSchema,
+    role: roleSchema, tier: tierSchema, provider: idSchema,
+    // The configured model name, not a model id reported by the provider.
+    model: modelNameSchema.nullable(),
+    outcome: z.enum(['started', 'ok', 'failed', 'blocked', 'cancelled']), errorCode: errorCodeSchema.nullable(),
+    durationMs: z.number().nonnegative().nullable(), usage: usageSchema,
+  })).max(1024),
+});
+export type UsageLedger = z.infer<typeof usageLedgerSchema>;
+
 export const maxProfileEntries = 256;
 export const ecosystemSchema = z.enum([
   'node', 'jvm', 'python', 'go', 'rust', 'dotnet', 'php', 'cmake', 'ruby', 'elixir', 'swift', 'dart',
@@ -211,5 +227,5 @@ export const schemas = {
   'task-report': taskReportSchema, 'review-report': reviewReportSchema,
   approval: approvalSchema, state: stateSchema, 'journal-event': journalEventSchema,
   'evidence-record': evidenceRecordSchema, attestation: attestationSchema, 'execution-result': executionResultSchema,
-  'project-profile': projectProfileSchema,
+  'project-profile': projectProfileSchema, 'usage-ledger': usageLedgerSchema,
 };

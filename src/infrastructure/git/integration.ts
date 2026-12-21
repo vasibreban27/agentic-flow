@@ -3,7 +3,7 @@ import path from 'node:path';
 import type { Config, Plan, State } from '../../core/contracts/schemas.js';
 import { assertUnprotected, confinedPath } from '../../core/policy/paths.js';
 import { assertBinding } from '../../core/state/approval.js';
-import { scopesOverlap } from '../../core/workflow/scheduler.js';
+import { scopesOverlap } from '../../core/policy/scopes.js';
 import { assertConsistent } from '../../core/workflow/transitions.js';
 import { runCheck } from '../checks/run-check.js';
 import { runProcess } from '../process/runner.js';
@@ -164,7 +164,8 @@ export async function prepareIntegration(
   const ordered = await validateWorkers(state, plan, config, workers);
   let checkpoint: IntegrationCheckpoint;
   if (resume === undefined) {
-    const lease = await createWorkerWorktree(ordered[0]!.lease.primaryRoot, state.expectedHead, state.expectedHead, plan.id, 'integration');
+    const lease = await createWorkerWorktree(ordered[0]!.lease.primaryRoot, state.expectedHead, state.expectedHead, plan.id, 'integration',
+      config.execution.worktreeLinks);
     checkpoint = { schemaVersion: 1, planId: plan.id, baseCommit: state.expectedHead,
       featureBranch: lease.featureBranch, workers: ordered.map(({ taskId, commit }) => ({ taskId, commit })),
       lease, integrated: [], checks: [], status: 'integrating', finalHead: null, stop: null };

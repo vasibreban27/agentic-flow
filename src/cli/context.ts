@@ -19,6 +19,10 @@ export async function composeBuildContext(root: string, store: JsonStore, plan: 
   return composeContext({
     shared: await loadShared(), role: await loadRole(task.role), skill: await loadSkill('build'),
     task, outputRules: taskOutputRules,
+    checks: task.checks.flatMap(id => {
+      const check = config.checks[id];
+      return check === undefined ? [] : [{ id, check }];
+    }),
     dependencies: task.dependsOn.map(id => ({ id, title: titles.get(id) ?? id, commit: progress.get(id)?.commit ?? null })),
     profile, instructions: await readInstructions(root, profile), excerpts: await readExcerpts(root, task.readFirst),
     targetTokens: config.execution.targetContextTokens,
@@ -46,7 +50,7 @@ export async function composePlanningContext(root: string, store: JsonStore, con
     shared: await loadShared(), role: await loadRole('planner'), skill: await loadSkill('plan'), goal,
     constraints: {
       planId, baseCommit, schemaVersion: 2, kinds: kindRules, checks, protectedBranches: config.branches.protected,
-      pathRules: 'repository-relative with forward slashes; no protected paths (.git, .flow, .claude, .github, hooks, .env*, keys, AGENTS.md, CLAUDE.md); no two tasks own the same path',
+      pathRules: 'repository-relative with forward slashes and no trailing slash; readFirst lists files; no protected paths (.git, .flow, .claude, .github, a root hooks folder, .env*, keys, AGENTS.md, CLAUDE.md); no two tasks own the same path',
       limits: { maxTasks: 256 },
     },
     outputRules: planOutputRules, profile, instructions: await readInstructions(root, profile),

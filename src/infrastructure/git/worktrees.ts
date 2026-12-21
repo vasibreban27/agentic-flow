@@ -1,8 +1,8 @@
-import { lstat, mkdir, mkdtemp, readFile, realpath, rmdir, stat, unlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readFile, realpath, rmdir, stat, symlink, unlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { commitSchema, idSchema } from '../../core/contracts/schemas.js';
-import { isWithin } from '../../core/policy/paths.js';
+import { confinedPath, isWithin } from '../../core/policy/paths.js';
 import { runProcess } from '../process/runner.js';
 import { branch, changes, head } from './repository.js';
 
@@ -15,6 +15,8 @@ export interface WorkerWorktree {
   baseCommit: string;
   runId: string;
   taskId: string;
+  // Approved dependency directories symlinked from the primary checkout.
+  links?: string[];
 }
 
 async function git(root: string, args: readonly string[]): Promise<string> {
@@ -29,6 +31,28 @@ function samePath(a: string, b: string): boolean {
   const left = path.resolve(a);
   const right = path.resolve(b);
   return process.platform === 'win32' ? left.toLowerCase() === right.toLowerCase() : left === right;
+}
+
+// Dependencies are never installed or copied. A link must name an existing
+// directory that Git ignores, so no tracked content can hide behind it.
+async function assertLinkable(root: string, link: string): Promise<void> {
+  const source = await confinedPath(root, link);
+  const entry = await lstat(source).catch(() => null);
+  if (!entry?.isDirectory()) throw new Error(`Worktree link ${link} is not a directory in the primary checkout; install dependencies first`);
+  try { await git(root, ['check-ignore', '-q', '--', link]); }
+  catch { throw new Error(`Worktree link ${link} must be ignored by Git`); }
+}
+export function withoutLinks(lease: WorkerWorktree, files: readonly string[]): string[] {
+  const links = lease.links ?? [];
+  return files.filter(file => !links.some(link => file === link || file.startsWith(`${link}/`)));
+}
+async function assertLinks(lease: WorkerWorktree): Promise<void> {
+  for (const link of lease.links ?? []) {
+    const target = path.join(lease.worktreePath, link);
+    const intact = (await lstat(target).catch(() => null))?.isSymbolicLink()
+      && samePath(await realpath(target), await realpath(path.join(lease.primaryRoot, link)));
+    if (!intact) throw new Error(`Worktree link ${link} changed`);
+  }
 }
 
 async function leaseRoot(): Promise<string> {
@@ -54,6 +78,7 @@ async function primary(root: string, expectedHead: string): Promise<{ root: stri
 // directory remains outside the project and names the intended checkout.
 export async function createWorkerWorktree(
   primaryRoot: string, expectedFeatureHead: string, baseCommit: string, runId: string, taskId: string,
+  links: readonly string[] = [],
 ): Promise<WorkerWorktree> {
   const featureHead = commitSchema.parse(expectedFeatureHead);
   const base = commitSchema.parse(baseCommit);
@@ -61,17 +86,23 @@ export async function createWorkerWorktree(
   idSchema.parse(taskId);
   const checkout = await primary(primaryRoot, featureHead);
   await git(checkout.root, ['cat-file', '-e', `${base}^{commit}`]);
+  for (const link of links) await assertLinkable(checkout.root, link);
 
   const leaseDir = await mkdtemp(path.join(await leaseRoot(), 'agentic-flow-worktree-'));
   const worktreePath = path.join(leaseDir, 'workspace');
   if (isWithin(checkout.root, leaseDir)) throw new Error(`Worktree lease is inside the primary checkout: ${leaseDir}`);
   const lease: WorkerWorktree = {
     leaseDir, worktreePath, primaryRoot: checkout.root, featureBranch: checkout.branch,
-    featureHead, baseCommit: base, runId, taskId,
+    featureHead, baseCommit: base, runId, taskId, ...(links.length === 0 ? {} : { links: [...links] }),
   };
   await writeFile(path.join(leaseDir, 'lease.json'), `${JSON.stringify(lease)}\n`, { flag: 'wx', mode: 0o600 });
   try {
     await git(checkout.root, ['worktree', 'add', '--detach', worktreePath, base]);
+    for (const link of links) {
+      const target = await confinedPath(worktreePath, link);
+      await mkdir(path.dirname(target), { recursive: true });
+      await symlink(path.join(checkout.root, link), target, process.platform === 'win32' ? 'junction' : 'dir');
+    }
     await inspectWorkerWorktree(lease);
     const after = await primary(checkout.root, featureHead);
     if (after.branch !== checkout.branch) throw new Error('Primary branch moved during worktree creation');
@@ -107,7 +138,11 @@ async function validateLease(lease: WorkerWorktree): Promise<void> {
   }
 }
 
-export async function inspectWorkerWorktree(lease: WorkerWorktree): Promise<{ head: string; detached: boolean; clean: boolean }> {
+// `clean` ignores what Git ignores: checks may leave caches behind. `pristine`
+// also rejects ignored files and is required before dispatch and before cleanup.
+export async function inspectWorkerWorktree(
+  lease: WorkerWorktree,
+): Promise<{ head: string; detached: boolean; clean: boolean; pristine: boolean }> {
   await validateLease(lease);
   const workspace = await lstat(lease.worktreePath);
   if (!workspace.isDirectory() || !samePath(await realpath(lease.worktreePath), lease.worktreePath)) {
@@ -118,11 +153,19 @@ export async function inspectWorkerWorktree(lease: WorkerWorktree): Promise<{ he
   const common = await realpath(path.resolve(lease.worktreePath, await git(lease.worktreePath, ['rev-parse', '--git-common-dir'])));
   const expectedCommon = await realpath(path.join(lease.primaryRoot, '.git'));
   if (!samePath(common, expectedCommon)) throw new Error('Flow worktree belongs to another repository');
-  const changed = await git(lease.worktreePath, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignored=matching']);
+  await assertLinks(lease);
+  const status = await git(lease.worktreePath, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignored=matching']);
+  // Flow only needs to know whether anything changed. A rename's second token has
+  // no status prefix, but its first token already makes the tree unclean.
+  const entries = status.split('\0').filter(Boolean);
+  const paths = (ignored: boolean) => withoutLinks(lease,
+    entries.filter(entry => entry.startsWith('!! ') === ignored).map(entry => entry.slice(3)));
+  const clean = paths(false).length === 0;
   return {
     head: await head(lease.worktreePath),
     detached: await branch(lease.worktreePath) === null,
-    clean: changed.length === 0,
+    clean,
+    pristine: clean && paths(true).length === 0,
   };
 }
 
@@ -133,7 +176,9 @@ export async function releaseWorkerWorktree(lease: WorkerWorktree, expectedHead:
   const observed = await inspectWorkerWorktree(lease);
   if (!observed.detached) throw new Error('Flow worktree is no longer detached');
   if (observed.head !== expected) throw new Error('Flow worktree HEAD changed');
-  if (!observed.clean) throw new Error('Flow worktree is not clean');
+  if (!observed.pristine) throw new Error('Flow worktree is not clean');
+  // Unlink only: the linked directory belongs to the primary checkout.
+  for (const link of lease.links ?? []) await unlink(path.join(lease.worktreePath, link));
   await git(lease.primaryRoot, ['worktree', 'remove', lease.worktreePath]);
   await unlink(path.join(lease.leaseDir, 'lease.json'));
   await rmdir(lease.leaseDir);

@@ -1,4 +1,4 @@
-import type { Plan, PlanTask, Profile, State } from '../contracts/schemas.js';
+import type { Check, Plan, PlanTask, Profile, State } from '../contracts/schemas.js';
 import { redact } from './redact.js';
 
 export interface ContextInput {
@@ -7,6 +7,8 @@ export interface ContextInput {
   role: string;
   skill: string;
   task: PlanTask;
+  // The approved definitions of the task's checks.
+  checks: { id: string; check: Check }[];
   outputRules: string;
   // Optional: redacted, then pruned whole to fit the target.
   dependencies: { id: string; title: string; commit: string | null }[];
@@ -23,6 +25,13 @@ export interface ComposedContext {
   redactions: number;
   overBudget: boolean;
 }
+
+const checkRules = [
+  'Flow runs every process check below itself after your report, from the repository root, outside your sandbox.',
+  'You may run the same command to test your work.',
+  'If you cannot run it, finish the task, report the outcome as done and mention it in concerns: that alone is not a blocker.',
+  'Never claim a check passed unless you ran it.',
+].join(' ');
 
 export const taskOutputRules = [
   'Implement only this task. Edit only the paths it owns.',
@@ -130,6 +139,7 @@ export function composeContext(input: ContextInput): ComposedContext {
     section('role', 'Role', input.role),
     section('skill', 'Skill', input.skill),
     ['task', `# Task contract\n\n${JSON.stringify({ id, title, kind, owns, readFirst, acceptanceCriteria, checks })}`],
+    ['checks', `# Checks\n\n${checkRules}\n\n${JSON.stringify(input.checks.map(({ id: checkId, check }) => ({ id: checkId, ...check })))}`],
     section('output-rules', 'Output rules', input.outputRules),
   ];
   const specs: Spec[] = [
