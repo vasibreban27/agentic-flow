@@ -169,3 +169,22 @@ instructions, dependency setup, hostile descendants, M4 worktrees or parallel
 integration. No native hooks were enabled (`nativeHooks: false`). The mock suite
 remains the broader state/scope regression evidence; this smoke provides narrow
 live provider compatibility evidence.
+
+## M4 slice 6 linked-worktree smoke — 2026-12-21
+
+The same pinned WSL2 toolchain was used for six newly approved, bounded model
+calls in disposable linked worktrees. Claude's explicit hook denial blocked the
+marker, its deliberate hook error allowed the marker (fail-open), and its sandbox
+allowed an inside write while denying an attempted sibling write. Codex's native
+`hooks/list` reported the reviewed M0 hook enabled and trusted in the linked
+worktree, and standalone sandbox probes passed read-only, workspace and sibling
+write cases without a model. Its three model calls exited with code 1 before a
+hook audit or marker. A seventh diagnostic call in a fresh fixture reported a
+revoked refresh token in the dedicated M0 profile. Native linked-root write
+behavior remains inconclusive pending provider-owned reauthentication and a new
+fixture run.
+
+The combined M4 write gate is closed. The adapters still reject linked Git roots;
+the CLI remains sequential. Full sanitized evidence and procedure are in
+`docs/m4-native-smoke.md`. No credentials or provider settings were read or
+modified, no dependency was installed, and native Windows behavior is unverified.

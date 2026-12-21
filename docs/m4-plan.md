@@ -1,6 +1,7 @@
 # M4 handoff: isolated parallel execution and safety
 
-Status: slices 1–5 implemented as internal components. The CLI still runs the M3
+Status: slices 1–5 implemented as internal components. Slice 6's live safety
+gate is blocked for Codex on the pinned WSL2 host; the CLI still runs the M3
 sequential workflow in the primary checkout. M3 is the working preview; see
 `docs/m3-manual-test.md` for a disposable manual run and
 `docs/provider-compatibility.md` for the tested provider versions and limits.
@@ -115,3 +116,21 @@ Git roots, so live parallel write mode is not enabled. The next slice must verif
 native hook denial and failure behavior in disposable projects before changing
 that gate. These Windows fake-provider tests do not establish native provider or
 Ubuntu behavior.
+
+## Slice 6 evidence and limit
+
+The M4 smoke harness creates disposable linked worktrees and reserves one bounded
+live call per provider/case. It stores sanitized marker and hook-audit summaries
+only. Its pure decision function requires observed hook denial, observed hook
+failure behavior, and both inside and outside write attempts in a linked worktree
+for each provider. Missing observations fail closed. See
+`docs/m4-native-smoke.md` for the six-call result and no-model probes.
+
+Claude passed the tested linked-worktree gate. Codex's three model turns exited
+before any hook event, despite a trusted native hook listing and passing
+standalone sandbox probes. A fresh diagnostic turn reported a revoked refresh
+token in the dedicated M0 profile; the user must reauthenticate with Codex CLI.
+The combined gate is false. No adapter linked-root
+restriction was removed and no live parallel CLI mode was enabled. Another
+Codex investigation needs a new, explicit live-call allowance; the six reserved
+cases are not retried.
