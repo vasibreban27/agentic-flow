@@ -7,7 +7,8 @@ import type { Check, Config, Plan, State } from '../src/core/contracts/schemas.j
 import { approve, draftState } from '../src/core/state/approval.js';
 import { attest } from '../src/core/state/evidence.js';
 import { finishBuild, startRun, startTask, taskBuilt, taskVerified } from '../src/core/workflow/transitions.js';
-import { runVerify, reviewDiffLimit } from '../src/core/workflow/verify.js';
+import { runVerify } from '../src/core/workflow/verify.js';
+import { reviewDiffLimit } from '../src/core/workflow/review.js';
 import type { VerifyPorts, VerifyResult } from '../src/core/workflow/verify.js';
 import { runCheck } from '../src/infrastructure/checks/run-check.js';
 import { readJournal, saveState } from '../src/infrastructure/filesystem/journal.js';

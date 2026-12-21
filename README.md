@@ -82,6 +82,9 @@ execution remains unverified.
 provider. Unknown values stay `null`. `execution.maxAgentCalls` limits planning,
 task and review calls together; `execution.maxRunMinutes` limits one build or resume.
 
+`flow debug` and `flow refactor` create small plans for a bugfix or a restructuring;
+`flow review` reviews a diff without a plan. See the [user guide](docs/user-guide.md).
+
 `flow discover` shows the project profile Flow derives from Git's file list
 (modules by manifest, CI and instruction files) and caches it in `.flow/cache/`.
 `flow context <plan-id> <task-id>` shows the exact prompt a build would send for a

@@ -44,6 +44,23 @@ A manual check also needs `flow attest my-change <check-id> --confirm` before
 `verify`. Read `.flow/reports/my-change-review.json`: low and medium findings do
 not block. Flow commits locally and never pushes.
 
+## Shortcuts
+
+```sh
+flow debug "Crash when the price table is empty" --provider claude --id fix-empty
+flow refactor "Extract the duplicated validation" --provider claude --id split-validation
+```
+
+Both create a small plan. Read it, then approve, build and verify as above.
+
+```sh
+flow review --provider claude                # tracked changes not committed yet
+flow review --provider claude --base main    # commits on this branch since main
+```
+
+Review works on code you wrote yourself and changes nothing. New files appear only
+after `git add`. `blocking` is true when a finding is high or critical.
+
 ## When it stops
 
 | `stop.reason` | What to do |
