@@ -9,6 +9,7 @@ import { parseCodex } from './parser.js';
 import { inspectHooks } from './readiness.js';
 
 export const codexVersion = '0.172.0';
+export const codexConfiguration = { account: 'config.toml', project: ['.codex/config.toml'] };
 export interface CodexOptions extends RuntimeOptions { reviewedHookHashes?: readonly string[] }
 export function codexArguments(request: AgentRequest, options: CodexOptions, schemaFile: string): string[] {
   return ['--no-daemon', '-a', 'never', 'exec', '--ephemeral', '--json', '--color', 'never',
@@ -31,8 +32,8 @@ export class CodexAdapter implements ProviderAdapter {
       ...(signal ? { signal } : {}) };
   }
   private async ready(cwd: string, access: AgentRequest['access'], signal?: AbortSignal, checkProject = true) {
-    if (process.platform !== 'linux' || await configurationExists(path.join(this.options.configDirectory, 'config.toml'))
-      || (checkProject && await projectHasConfiguration(cwd, ['.codex/config.toml']))) return null;
+    if (process.platform !== 'linux' || await configurationExists(path.join(this.options.configDirectory, codexConfiguration.account))
+      || (checkProject && await projectHasConfiguration(cwd, codexConfiguration.project))) return null;
     const context = this.context(cwd, signal);
     const version = await this.runner({ ...context, args: ['--version'] });
     requireReadyProcess(version);

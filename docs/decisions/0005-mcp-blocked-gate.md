@@ -20,6 +20,12 @@ A local MCP server is a separate process. Nothing tested so far shows that the
 providers' workspace sandbox covers it, so a "read-only" server would be a claim,
 not an enforced limit.
 
+Checked again on 2026-12-21: Claude Code's documentation states that local MCP servers
+run outside its sandbox, with the user's own access
+([Bash sandboxing](https://code.claude.com/docs/en/sandboxing)). The provider sandbox
+therefore cannot enforce a read-only server; Flow would have to isolate the server
+process itself. The gate stays closed until a project needs a specific server.
+
 ## To open the gate
 
 1. A real need, with one reviewed read-only server.

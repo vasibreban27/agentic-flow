@@ -1,6 +1,7 @@
-import { lstat, mkdir, mkdtemp, readFile, realpath, rmdir, stat, symlink, unlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, rmdir, stat, symlink, unlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { z } from 'zod';
 import { commitSchema, idSchema } from '../../core/contracts/schemas.js';
 import { confinedPath, isWithin } from '../../core/policy/paths.js';
 import { runProcess } from '../process/runner.js';
@@ -19,6 +20,12 @@ export interface WorkerWorktree {
   links?: string[];
 }
 
+const leaseSchema = z.strictObject({
+  leaseDir: z.string(), worktreePath: z.string(), primaryRoot: z.string(), featureBranch: z.string(),
+  featureHead: commitSchema, baseCommit: commitSchema, runId: idSchema, taskId: idSchema,
+  links: z.array(z.string()).optional(),
+});
+
 async function git(root: string, args: readonly string[]): Promise<string> {
   const result = await runProcess({ executable: 'git', args, cwd: root, timeoutMs: 30_000, maxOutputBytes: 64 * 1024 });
   if (result.reason !== 'exit' || result.exitCode !== 0) {
@@ -27,7 +34,7 @@ async function git(root: string, args: readonly string[]): Promise<string> {
   return result.stdout.trim();
 }
 
-function samePath(a: string, b: string): boolean {
+export function samePath(a: string, b: string): boolean {
   const left = path.resolve(a);
   const right = path.resolve(b);
   return process.platform === 'win32' ? left.toLowerCase() === right.toLowerCase() : left === right;
@@ -112,6 +119,26 @@ export async function createWorkerWorktree(
   }
 }
 
+// Every lease Flow still keeps, for any repository. Contents are checked again before use.
+export async function listLeases(): Promise<{ leases: WorkerWorktree[]; unreadable: string[] }> {
+  const root = await leaseRoot();
+  const leases: WorkerWorktree[] = [];
+  const unreadable: string[] = [];
+  for (const name of (await readdir(root)).sort()) {
+    if (!name.startsWith('agentic-flow-worktree-')) continue;
+    const leaseDir = path.join(root, name);
+    try {
+      const manifest = path.join(leaseDir, 'lease.json');
+      if ((await stat(manifest)).size > 8192) throw new Error('oversized');
+      const stored: unknown = JSON.parse(await readFile(manifest, 'utf8'));
+      const { links, ...lease } = leaseSchema.parse(stored);
+      if (!samePath(lease.leaseDir, leaseDir)) throw new Error('mismatch');
+      leases.push({ ...lease, ...(links === undefined ? {} : { links }) });
+    } catch { unreadable.push(leaseDir); }
+  }
+  return { leases, unreadable };
+}
+
 async function validateLease(lease: WorkerWorktree): Promise<void> {
   const parent = path.dirname(lease.leaseDir);
   const stable = await leaseRoot();
@@ -142,7 +169,7 @@ async function validateLease(lease: WorkerWorktree): Promise<void> {
 // also rejects ignored files and is required before dispatch and before cleanup.
 export async function inspectWorkerWorktree(
   lease: WorkerWorktree,
-): Promise<{ head: string; detached: boolean; clean: boolean; pristine: boolean }> {
+): Promise<{ head: string; detached: boolean; clean: boolean; pristine: boolean; ignored: string[] }> {
   await validateLease(lease);
   const workspace = await lstat(lease.worktreePath);
   if (!workspace.isDirectory() || !samePath(await realpath(lease.worktreePath), lease.worktreePath)) {
@@ -161,11 +188,13 @@ export async function inspectWorkerWorktree(
   const paths = (ignored: boolean) => withoutLinks(lease,
     entries.filter(entry => entry.startsWith('!! ') === ignored).map(entry => entry.slice(3)));
   const clean = paths(false).length === 0;
+  const ignored = paths(true);
   return {
     head: await head(lease.worktreePath),
     detached: await branch(lease.worktreePath) === null,
     clean,
-    pristine: clean && paths(true).length === 0,
+    pristine: clean && ignored.length === 0,
+    ignored,
   };
 }
 
@@ -177,6 +206,11 @@ export async function releaseWorkerWorktree(lease: WorkerWorktree, expectedHead:
   if (!observed.detached) throw new Error('Flow worktree is no longer detached');
   if (observed.head !== expected) throw new Error('Flow worktree HEAD changed');
   if (!observed.pristine) throw new Error('Flow worktree is not clean');
+  await removeWorktree(lease);
+}
+
+// The caller has inspected the lease. Git still refuses modified and untracked files.
+export async function removeWorktree(lease: WorkerWorktree): Promise<void> {
   // Unlink only: the linked directory belongs to the primary checkout.
   for (const link of lease.links ?? []) await unlink(path.join(lease.worktreePath, link));
   await git(lease.primaryRoot, ['worktree', 'remove', lease.worktreePath]);
