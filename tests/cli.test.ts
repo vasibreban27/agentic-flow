@@ -2,6 +2,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { runCli } from '../src/cli/app.js';
+import { exitCodeFor } from '../src/cli/exit-code.js';
 import { doctor } from '../src/cli/doctor.js';
 import { readJournal } from '../src/infrastructure/filesystem/journal.js';
 import { JsonStore } from '../src/infrastructure/filesystem/json-store.js';
@@ -115,6 +116,7 @@ describe('M1 CLI in disposable repositories', { timeout: 60_000 }, () => {
     expect(result.tasks).toMatchObject([{ id: 'T1', status: 'blocked' }]);
     expect(result.stop.reason).toBe('blocked');
     expect(result.stop.detail).toContain('UNSUPPORTED_CAPABILITY');
+    expect(exitCodeFor('build', result)).toBe(2);
     expect(await runCli(['status', 'demo'], root)).toHaveProperty('status', 'blocked');
     expect((await readJournal(new JsonStore(root), 'demo')).map(item => item.event)).toEqual([
       'draft', 'approve', 'start-run', 'start-task', 'block',
@@ -300,6 +302,28 @@ describe('M3 slice 6: providers, verify and review through runCli', { timeout: 1
     expect(await git(root, ['status', '--porcelain'])).toBe('');
   });
 
+  it('refuses to build without a Git identity before any call, and builds once it is set', async () => {
+    const root = await fixtureRepo();
+    await runCli(['init'], root);
+    await new JsonStore(root).write('config.json', { ...defaultConfig(), checks: { ...defaultConfig().checks, unit } });
+    const requests: AgentRequest[] = [];
+    const deps = crew(root, {}, requests);
+    await runCli(['plan', 'Add a file', '--provider', 'claude', '--id', 'demo'], root, deps);
+    await runCli(['approve', 'demo'], root);
+    // Git rejects a name of only punctuation, whatever the global configuration says.
+    await git(root, ['config', 'user.name', ',']);
+    const before = await readFile(path.join(root, '.flow/state/demo.json'), 'utf8');
+    for (const command of ['build', 'resume']) {
+      await expect(runCli([command, 'demo', '--provider', 'codex'], root, deps)).rejects.toThrow('no usable commit identity');
+    }
+    expect(requests).toHaveLength(1);
+    expect(await readFile(path.join(root, '.flow/state/demo.json'), 'utf8')).toBe(before);
+    await git(root, ['config', 'user.name', 'Flow Fixture']);
+    const result = await runCli(['build', 'demo', '--provider', 'codex'], root, deps);
+    expect(result).toMatchObject({ status: 'built' });
+    expect(exitCodeFor('build', result)).toBe(0);
+  });
+
   it('verifies without a review when no task is sensitive, and refuses a repeat run', async () => {
     const { root, deps } = await built();
     await runCli(['attest', 'demo', 'human-review', '--task', 'T1', '--confirm'], root);
@@ -319,6 +343,9 @@ describe('M3 slice 6: providers, verify and review through runCli', { timeout: 1
       status: string; stop: { reason: string }; review: { findings: { high: number } };
     };
     expect(result).toMatchObject({ status: 'blocked', stop: { reason: 'decision' }, review: { findings: { high: 1 } } });
+    expect(exitCodeFor('verify', result)).toBe(2);
+    // Reading a blocked plan is not a failure.
+    expect(exitCodeFor('status', await runCli(['status', 'demo'], root))).toBe(0);
   });
 });
 

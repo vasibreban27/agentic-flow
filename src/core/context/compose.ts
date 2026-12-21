@@ -173,6 +173,7 @@ export interface PlanContextInput {
 export const planOutputRules = [
   'Return the plan as structured output and nothing else.',
   'Use only the checks, kinds and roles listed in the planning constraints.',
+  'Outside spike and ops tasks, use a manual check only when the goal asks for one or no other check can prove a criterion: verify waits until a person attests it.',
   'Do not edit files. Flow sets the plan id, base commit and schema version.',
 ].join(' ');
 

@@ -24,6 +24,21 @@ not report a cost, so that total stays `null`.
 2. One trailing slash in a planned path discarded the whole plan. That spelling is
    now normalized before the unchanged path policy runs.
 
+## Shortcuts and review trial
+
+Also on 2026-12-21, with nine more approved calls on clones of the same project:
+
+| Command | Calls | Result |
+| --- | --- | --- |
+| `flow debug`: Claude plan, Codex build | 2 | `built`. The regression test failed on the old source and passed on the new one. Not verified: the plan added `human-review`, which waits for a person |
+| `flow refactor`: Claude plan, Codex build, Claude review | 4 | First build blocked at the commit; `resume` completed it. Review: no findings |
+| `flow review` on two seeded defects, once per provider | 2 | Claude and Codex both reported exactly those two; a changed `.env` was excluded |
+| `flow review --base` on the pilot branch | 1 | No findings, although the duplicate-label defect was in the diff |
+
+It exposed three problems, fixed afterwards and covered by tests, not by new live
+calls: a missing Git identity was found only after the paid call; a blocked `build`
+exited with 0; and shortcut plans could add a manual check nobody asked for.
+
 ## Limits of this evidence
 
 - Small tasks in one small Python repository; Codex was the only builder.
