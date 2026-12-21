@@ -35,7 +35,16 @@ describe('flow debug and flow refactor', { timeout: 120_000 }, () => {
     expect(prompt).toContain('regression test that fails before the fix');
     expect(prompt).toContain('"maxTasks":1');
     expect(prompt).not.toContain('"kind":"docs"');
+    expect(prompt).toContain('"id":"unit"');
+    expect(prompt).not.toContain('human-review');
     expect(await runCli(['usage', 'demo'], h.root)).toMatchObject({ calls: 1, phases: { plan: 1 } });
+  });
+
+  it('still offers manual checks to flow plan, with the cost of using one', async () => {
+    const h = await setup([task('T1')]);
+    await h.run('plan');
+    expect(h.requests[0]!.prompt).toContain('human-review');
+    expect(h.requests[0]!.prompt).toContain('verify waits until a person attests it');
   });
 
   it('uses the refactor skill and allows a few tasks', async () => {

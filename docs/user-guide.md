@@ -40,6 +40,10 @@ flow verify my-change --review --provider claude
 flow usage my-change
 ```
 
+`build`, `verify` and `resume` exit with 0 on success, 2 when the plan is blocked and
+1 on any other error, so a script can stop. Git needs `user.name` and `user.email`;
+Flow checks them before it calls a provider.
+
 A manual check also needs `flow attest my-change <check-id> --confirm` before
 `verify`. Read `.flow/reports/my-change-review.json`: low and medium findings do
 not block. Flow commits locally and never pushes.
@@ -51,7 +55,9 @@ flow debug "Crash when the price table is empty" --provider claude --id fix-empt
 flow refactor "Extract the duplicated validation" --provider claude --id split-validation
 ```
 
-Both create a small plan. Read it, then approve, build and verify as above.
+Both create a small plan. Read it, then approve, build and verify as above. They need
+a process check and do not offer manual checks to the planner; use `flow plan` when a
+person must confirm the result.
 
 ```sh
 flow review --provider claude                # tracked changes not committed yet

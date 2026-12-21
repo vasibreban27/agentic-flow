@@ -2,6 +2,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { runCli } from '../src/cli/app.js';
+import type { AgentRequest } from '../src/core/contracts/adapter.js';
 import type { Config, Plan } from '../src/core/contracts/schemas.js';
 import { approve, draftState } from '../src/core/state/approval.js';
 import { saveState, readJournal } from '../src/infrastructure/filesystem/journal.js';
@@ -51,6 +52,16 @@ describe('M4 parallel CLI opt-in', { timeout: 120_000 }, () => {
     expect((await readFile(path.join(h.root, 'one.txt'), 'utf8')).replaceAll('\r\n', '\n')).toBe('T1\n');
     expect(await git(h.root, ['status', '--porcelain'])).toBe('');
     await expect(runCli(['verify', 'demo'], h.root)).resolves.toMatchObject({ status: 'complete' });
+  });
+
+  it('checks the Git identity before it starts a worker', async () => {
+    const h = await setup();
+    await git(h.root, ['config', 'user.name', ',']);
+    const requests: AgentRequest[] = [];
+    await expect(runCli(['build', 'demo', '--provider', 'scripted', '--parallel', '2'], h.root,
+      { adapter: () => scriptedAdapter(() => ({}), requests) })).rejects.toThrow('no usable commit identity');
+    expect(requests).toHaveLength(0);
+    expect(await h.store.exists('waves/demo.json')).toBe(false);
   });
 
   it('refuses parallel mode unless maxParallel=2 was approved', async () => {

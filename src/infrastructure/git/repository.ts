@@ -88,6 +88,20 @@ export async function commit(root: string, paths: readonly string[], message: st
   return head(root);
 }
 
+// Same environment and strictness as `commit`, so a missing identity is found before a paid call.
+export async function assertIdentity(root: string): Promise<void> {
+  for (const ident of ['GIT_AUTHOR_IDENT', 'GIT_COMMITTER_IDENT']) {
+    const result = await runProcess({
+      executable: 'git', args: ['var', ident], cwd: root, timeoutMs: 10_000, maxOutputBytes: 65536,
+      env: { HOME: os.homedir() },
+    });
+    if (result.reason !== 'exit') throw new Error(`git var failed (${result.reason})`);
+    if (result.exitCode !== 0) {
+      throw new Error('Git has no usable commit identity here; set user.name and user.email with git config. No task was started');
+    }
+  }
+}
+
 // A changed file Flow may stage: inside the checkout, no symlinks, and not in the
 // effective Git hooks directory, whose files `git commit` would execute.
 export async function isCommittable(root: string, file: string): Promise<boolean> {

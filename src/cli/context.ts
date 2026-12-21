@@ -48,14 +48,17 @@ export async function composePlanningContext(root: string, store: JsonStore, con
   planId: string, baseCommit: string, mode: PlanMode = 'plan'): Promise<ComposedContext> {
   const shortcut = mode === 'plan' ? undefined : shortcuts[mode];
   const profile = await discover(root, store);
-  const checks = Object.entries(config.checks).map(([id, check]) => ({
+  // Shortcuts are proved by process checks, so manual ones are not offered; `flow plan` can use them.
+  const offered = Object.entries(config.checks).filter(([, check]) => shortcut === undefined || check.evidence.type !== 'manual');
+  const checks = offered.map(([id, check]) => ({
     id, evidence: check.evidence.type, ...(check.evidence.type === 'manual' ? { checklist: check.evidence.checklist } : {}),
   }));
   return composePlanContext({
     shared: await loadShared(), role: await loadRole('planner'), skill: await loadSkill(mode), goal,
     constraints: {
       planId, baseCommit, schemaVersion: 2,
-      kinds: shortcut === undefined ? kindRules : kindRules.filter(rule => rule.kind === 'implement'), checks, protectedBranches: config.branches.protected,
+      kinds: shortcut === undefined ? kindRules : kindRules.filter(rule => rule.kind === 'implement'),
+      checks, protectedBranches: config.branches.protected,
       pathRules: 'repository-relative with forward slashes and no trailing slash; readFirst lists files; no protected paths (.git, .flow, .claude, .github, a root hooks folder, .env*, keys, AGENTS.md, CLAUDE.md); no two tasks own the same path',
       limits: { maxTasks: shortcut?.maxTasks ?? 256 },
     },

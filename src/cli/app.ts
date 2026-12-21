@@ -56,6 +56,7 @@ Build runs approved tasks sequentially unless --parallel 2 is explicitly set in
 an approved maxParallel=2 configuration. Parallel workers use separate worktrees.
 Verify needs a built plan and manual attestations at HEAD, re-runs every process check,
 optionally reviews the diff read-only, then completes or blocks. Sensitive plans need --review.
+Build, verify and resume exit with 2 when the plan is blocked; any error exits with 1.
 Usage lists every recorded provider call; unknown values are null and never estimated.
 Discover and context show the project profile and a task's composed prompt; no model is called.
 The fake provider refuses workspace-write access, so a CLI build blocks on the first
@@ -242,6 +243,7 @@ export async function runCli(args: readonly string[], cwd: string, deps: CliDeps
       if (provider === undefined && state.tasks.some(task => task.status !== 'verified')) {
         throw new Error('Resume needs --provider to continue build tasks');
       }
+      if (state.tasks.some(task => task.status !== 'verified')) await repository.assertIdentity(root);
       const final = await runBuild(state, plan, config, {
         git: {
           head: () => repository.head(root), branch: () => repository.branch(root),
@@ -260,6 +262,7 @@ export async function runCli(args: readonly string[], cwd: string, deps: CliDeps
     };
     const buildParallel = async (state: State, plan: Plan, config: Config) => {
       if (config.execution.maxParallel !== 2) throw new Error('Parallel build needs an approved maxParallel=2 configuration');
+      if (state.tasks.some(task => task.status !== 'verified')) await repository.assertIdentity(root);
       let current = state;
       const adapter = provider === undefined ? undefined : metered(provider, config);
       let probed = false;

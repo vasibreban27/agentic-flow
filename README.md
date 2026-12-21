@@ -138,7 +138,9 @@ plan, complete configuration and current base commit. Changes invalidate status
 and approval: create a new draft with a new ID after review. This is a local
 integrity gate, not a cryptographic signature or protection against hostile local writers.
 `doctor` probes version/help commands only and labels enforcement as unverified.
-Errors go to stderr with nonzero exit status; commands otherwise print JSON.
+Errors go to stderr with exit status 1; commands otherwise print JSON. `build`,
+`verify` and `resume` exit with 2 when the plan ends `blocked`. `build` and `resume`
+check the Git commit identity before the first provider call.
 
 ## Recovery and limits
 
