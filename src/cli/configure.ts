@@ -3,7 +3,8 @@ import { idSchema } from '../core/contracts/schemas.js';
 import type { Config } from '../core/contracts/schemas.js';
 
 const configureUsage = `Usage: flow configure provider <claude|codex> --executable <path> --config-directory <path> --model <name> [--home <path>]
-       flow configure check <check-id> [--timeout <seconds>] -- <executable> [argument...]`;
+       flow configure check <check-id> [--timeout <seconds>] -- <executable> [argument...]
+       flow configure default <fake|claude|codex>`;
 
 // Parses the arguments into one change of the configuration. The caller validates
 // the result, so every configuration rule stays in one place.
@@ -11,6 +12,13 @@ export function parseConfigure(args: readonly string[]): { target: string; apply
   const usage = () => new Error(configureUsage);
   const [kind, name, ...rest] = args;
   if (name === undefined) throw usage();
+  if (kind === 'default') {
+    if (rest.length > 0 || (name !== 'fake' && name !== 'claude' && name !== 'codex')) throw usage();
+    return { target: 'defaultProvider', apply(config) {
+      if (name !== 'fake' && config.providers?.[name] === undefined) throw new Error(`Provider ${name} is not configured; run flow configure provider ${name} first`);
+      return { ...config, defaultProvider: name };
+    } };
+  }
   const separator = kind === 'check' ? rest.indexOf('--') : -1;
   const flags = separator === -1 ? rest : rest.slice(0, separator);
   const allowed = kind === 'check' ? ['--timeout'] : ['--executable', '--config-directory', '--model', '--home'];

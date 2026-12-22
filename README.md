@@ -1,202 +1,177 @@
 # Agentic Flow
 
-A local-first, provider-agnostic software engineering toolkit. Deterministic code
-will own execution, approval and evidence; existing coding-agent CLIs will supply
-reasoning. Target projects can use any language or framework.
+Agentic Flow is a local command-line tool that runs coding agents (Claude Code and
+Codex CLI) through a fixed workflow: plan, approve, build, verify. The agents do the
+reasoning. Ordinary code decides what they may touch, runs your tests, makes the
+commits and records the evidence.
 
-This repository implements the **M0–M5 workflow**; see the
-[user guide](docs/user-guide.md) to use it on a project. Real `plan`, `build`,
-`verify` and `resume` are available through configured providers. Sequential
-build remains the default; M4 adds an explicit two-worker option on the pinned
-Linux runtime. Both provider orders completed the M3 smoke, and linked worktree
-builds passed the narrow M4 smoke. Broader provider and platform behavior
-remains unverified. The fake provider is a deterministic planning fixture and
-cannot write task files. See the [M3 walkthrough](docs/m3-manual-test.md) and
-[M4 native evidence](docs/m4-native-smoke.md).
+You can plan with one provider, build with the other and review with either. It works
+on any Git repository, whatever the language.
 
-## Development
+```mermaid
+flowchart LR
+  P[flow plan] --> A[flow approve]
+  A --> B[flow build]
+  B --> V[flow verify]
+  V --> C[complete]
+  B -- check failed --> R[flow resume]
+  R --> V
+  V -- review found a serious problem --> F[flow fix]
+  F --> V
+```
 
-Node.js 22.13+, Git and Python 3.12+ (for M0 setup tests) are required. WSL2/Linux is the first intended runtime for
-future provider execution. The deterministic foundation is also tested on native
-Windows; this does not establish native provider isolation or process-tree cleanup.
+What you get compared with calling an agent directly:
+
+- **You approve the plan first.** Changing the plan or the configuration afterwards invalidates the approval.
+- **Each task has a scope.** A change outside the paths a task owns stops the run.
+- **Tests decide, not the agent.** Flow runs your checks itself and commits only when they pass.
+- **It can stop and continue.** Progress is saved after every step, and calls and time are limited.
+- **It never pushes.** Flow commits locally on your feature branch.
+
+## Quick start
+
+You need Linux or WSL2, Node.js 22.13+, Git, and at least one provider CLI in the
+tested version: Claude Code 2.1.332 or Codex CLI 0.172.0. Other versions are refused.
+
+**1. Install Flow** from a clone of this repository. The package is not published.
 
 ```sh
 npm ci --ignore-scripts
-npm run check
-npm run schemas
-node dist/cli/index.js --help
-node dist/cli/index.js doctor
+npm pack
+npm install -g ./agentic-flow-0.1.0.tgz
 ```
 
-Run tests in disposable local repositories. Tests need permission to create
-symlinks (junctions on Windows); the POSIX process-group test runs only on POSIX.
-Tests never require credentials, provider installations or paid model calls.
-Root dependencies and the npm lockfile are pinned. Installation scripts are disabled.
+**2. Sign in** to each provider in a separate, empty account directory. The
+[user guide](docs/user-guide.md#install) has the commands.
 
-## Try the foundation
-
-Inside a disposable Git repository with at least one commit:
+**3. Set up your project**, on a feature branch with a clean working tree:
 
 ```sh
-node /absolute/path/to/agentic-flow/dist/cli/index.js init
-node /absolute/path/to/agentic-flow/dist/cli/index.js plan "Demo task" --provider fake --id demo
-# Inspect .flow/plans/demo.json and .flow/config.json before approval.
-node /absolute/path/to/agentic-flow/dist/cli/index.js approve demo
-node /absolute/path/to/agentic-flow/dist/cli/index.js status demo
+flow init
+flow configure provider claude --executable "$(command -v claude)" --config-directory ~/.config/flow-claude --model <model>
+flow configure default claude
+flow configure check unit --timeout 120 -- /usr/bin/node --test
+flow doctor
 ```
 
-Use an absolute Windows path instead when running PowerShell. `init` writes only
-Flow-owned artifacts. Its `.flow/.gitignore` ignores all Flow artifacts, including
-itself; existing project instructions, ignore files and provider settings are preserved.
-MCP servers are not supported yet and must stay empty, and the only check is the manual `human-review`. The fake fixture owns `example.txt`
-but never creates or edits it. Approval is required before any build.
-Each plan also has an append-only journal, `.flow/state/<id>.jsonl`, with one event per state change.
+**4. Make one change:**
 
-`flow attest <plan-id> <check-id> [--task <task-id>] --confirm` records that a person
-completed every item of a manual check's checklist. It needs an approved plan and
-`--confirm`, and binds the record to the plan hash and the current HEAD, so a new
-commit invalidates it. Build and verify run approved process checks.
-
-`flow build <plan-id> --provider <id>` runs an approved plan's `implement`, `docs` and
-`experiment` tasks one at a time. It refuses an unapproved or changed plan, a dirty
-tree, a detached HEAD, a protected branch (`branches.protected` in the config) and a
-HEAD that is not the plan base. After each task Flow compares Git's view of the
-working tree with the task's `owns`, runs the task's process checks, and only then
-stages exactly the changed paths and commits them with `Flow-Plan` and `Flow-Task`
-trailers. The fake provider refuses `workspace-write` access, so a build with it blocks
-on the first task; real providers are configured as described below.
-
-For two independent tasks, set `execution.maxParallel` to `2` **before** approving
-the plan, then run `flow build <plan-id> --provider <id> --parallel 2`. This is an
-explicit opt-in: Flow selects at most two nonoverlapping tasks, runs them in
-separate detached worktrees, saves each result, cherry-picks verified commits
-in plan order into an integration worktree, reruns approved checks there, and
-fast-forwards the clean feature branch only if its HEAD still matches. Worktrees
-remain for inspection; `flow clean` lists them and removes finished ones. Use `flow resume <plan-id>
---provider <id> --parallel 2` for a saved wave; an interrupted worker call is
-never repeated automatically. The pinned Linux adapters recheck native sandbox
-and configuration prerequisites in each linked root. Native Windows provider
-execution remains unverified.
-
-`flow usage <plan-id>` lists every recorded provider call of a plan and totals per
-provider. Unknown values stay `null`. `execution.maxAgentCalls` limits planning,
-task and review calls together; `execution.maxRunMinutes` limits one build or resume.
-
-`flow debug` and `flow refactor` create small plans for a bugfix or a restructuring;
-`flow review` reviews a diff without a plan. See the [user guide](docs/user-guide.md).
-
-`flow discover` shows the project profile Flow derives from Git's file list
-(modules by manifest, CI and instruction files) and caches it in `.flow/cache/`.
-`flow context <plan-id> <task-id>` shows the exact prompt a build would send for a
-task, with the token estimate and what was included or pruned. Neither command
-calls a model; repository text in the prompt is redacted and marked as untrusted.
-
-### Real providers
-
-`plan`, `build` and `verify --review` also accept `--provider claude` or `--provider codex`.
-Each provider runs only from settings in `.flow/config.json`; Flow never guesses a
-path or a model name. Add them with `flow configure provider`, or by hand (absolute
-paths, one model per tier), then run `flow doctor`:
-
-```json
-"providers": {
-  "claude": {
-    "executable": "/abs/path/to/claude", "home": "/abs/home", "configDirectory": "/abs/flow-claude-config",
-    "models": { "economy": "<model>", "balanced": "<model>", "advanced": "<model>" }
-  },
-  "codex": { "executable": "...", "home": "...", "configDirectory": "...", "models": { "...": "..." },
-             "reviewedHookHashes": ["<sha256 of each reviewed hook>"] }
-}
+```sh
+flow plan "Describe one small change" --id my-change
+# Read .flow/plans/my-change.json before you approve it.
+flow approve my-change
+flow build my-change
+flow verify my-change --review
 ```
 
-`providers` is part of the configuration, so editing it invalidates approval of
-existing plans: create a new draft. An unconfigured provider is an error. These
-paths were exercised with scripted adapters and the narrow M3 live smoke recorded in
-[provider compatibility](docs/provider-compatibility.md). Inspect the config and plan
-in a disposable repository before approving a run.
+Add `--provider codex` to any step to use the other provider for it. `plan`, `build`,
+`fix` and every review call a real model and use your quota; `flow usage my-change`
+shows how much.
 
-`flow plan "<goal>" --provider claude --id <plan-id>` composes a planning prompt, asks
-the planner read-only for a plan, then sets `schemaVersion`, `id` and `baseCommit`
-itself and validates the result before storing a draft. Review it, then `approve`.
+To see the workflow without any provider, run `flow plan "Demo" --id demo --provider fake`
+in a disposable repository. The fake provider only shows planning and approval.
 
-`flow verify <plan-id> [--review --provider <id>]` runs on a built plan. It needs a
-`flow attest` for every manual check at the current HEAD, re-runs every process check
-at HEAD, and ends `complete` or `blocked`. With `--review` a read-only reviewer
-inspects the plan diff (capped at 256 KiB); `high` and `critical` findings block, lower
-ones are kept in `.flow/reports/<plan-id>-review.json`. `--review` is required when any
-task is `sensitive`.
+The [user guide](docs/user-guide.md) covers recovery, limits and parallel tasks.
 
-`flow resume <plan-id> [--provider <id>] [--parallel 2]` uses the saved checkpoint. It skips verified
-tasks, retries an unverified task only when the working tree is clean and its attempt
-limit allows it, and reconciles a Flow commit left between Git and the state write.
-It then continues build or final verification. Supply `--provider` when build work or
-a review remains. A changed HEAD, dirty worktree, scope or decision stop requires
-inspection; resume never clears those automatically. Manual attestations are still
-required at the current HEAD before final verification.
+## Commands
 
-Plan IDs are unique; rerunning with the same ID fails. Approval binds the validated
-plan, complete configuration and current base commit. Changes invalidate status
-and approval: create a new draft with a new ID after review. This is a local
-integrity gate, not a cryptographic signature or protection against hostile local writers.
-`doctor` probes version/help commands only and labels enforcement as unverified.
-Errors go to stderr with exit status 1; commands otherwise print JSON. `build`,
-`verify` and `resume` exit with 2 when the plan ends `blocked`. `build` and `resume`
-check the Git commit identity before the first provider call.
+| Command | What it does | Calls a model |
+| --- | --- | --- |
+| `flow init` | Creates `.flow/` with a default configuration | no |
+| `flow configure` | Adds a provider or a check, or sets the default provider | no |
+| `flow doctor` | Explains what blocks each configured provider | no |
+| `flow plan` | Turns a goal into a plan of small tasks | yes |
+| `flow debug` | Plans one bug fix with a regression test | yes |
+| `flow refactor` | Plans a restructuring of at most four tasks | yes |
+| `flow approve` | Records your approval of the exact plan and configuration | no |
+| `flow build` | Runs the tasks, checks and commits each one | yes |
+| `flow resume` | Continues a stopped plan and tells the agent why its last attempt failed | if work remains |
+| `flow verify` | Runs every check again at the final commit | only with `--review` |
+| `flow fix` | Repairs the serious findings of a review, inside the approved scope | yes |
+| `flow attest` | Records that you completed a manual check | no |
+| `flow review` | Reviews any diff, without a plan | yes |
+| `flow status`, `flow usage` | Show the saved progress and the recorded calls | no |
+| `flow discover`, `flow context` | Show the project profile and the exact prompt of a task | no |
+| `flow clean` | Lists or removes finished parallel worktrees | no |
 
-## Recovery and limits
+`flow --help` lists the options. Commands print JSON. Exit status is 0 on success, 2
+when a plan is blocked and 1 on any other error.
 
-JSON replacement uses same-directory private temporary files and rename. A crash
-before rename leaves the previous snapshot; abandoned `*.tmp` files are ignored.
-A crash between plan and draft writes leaves an incomplete draft, which fails
-closed and reserves that plan ID. Use a new ID for an incomplete draft.
-State is written before its journal event, so a crash can leave the journal one event
-behind; the next state save repairs it, a torn last journal line is discarded, and any
-other journal corruption fails closed. `flow status` never repairs.
+## Agents
 
-The exclusive `.flow/state/mutation.lock` prevents cooperating CLI writers. If a
-crash leaves it behind, confirm that no Flow invocation is active, inspect the
-stored PID and artifacts, and remove only that lock manually. Never remove an
-active lock. No automatic stale-lock guessing or JSON repair is provided.
+An agent is a role: a short instruction file in [`agents/`](agents) that Flow adds to
+the prompt. Agents are not tied to a provider or a programming language.
 
-Real adapters are constructed by the CLI only from `providers` in the config. The
-pinned WSL2 smoke passed; native Windows execution remains unverified. Native
-hook installation and MCP integration are not implemented. Process checks run
-inside `build`, its M4 integration gate and `verify`. Paths
-are conservative and reject all symlinks and sensitive paths, including secret
-example files; sensitive task exceptions will require an explicit later policy.
-Process execution is shell-free, bounded and uses a minimal environment, which
-is **not a sandbox**. Windows cancellation attempts `taskkill /T /F` and reports
-cleanup as unverified. POSIX cancellation kills the dedicated process group;
-hostile descendants that detach require a real sandbox.
+| Agent | What it does | Used by | Can write files |
+| --- | --- | --- | --- |
+| [`planner`](agents/planner.md) | Splits a goal into tasks with owned paths, criteria and checks | `plan`, `debug`, `refactor` | no |
+| [`developer`](agents/developer.md) | Implements exactly one task | `build`, `resume`, `fix` | only the paths of its task |
+| [`tester`](agents/tester.md) | Fills one specific test gap | `build`, when the plan gives it a task | only the paths of its task |
+| [`reviewer`](agents/reviewer.md) | Reports findings with severity and evidence | `verify --review`, `review` | no |
+| [`security-auditor`](agents/security-auditor.md) | Analyzes a sensitive surface | no command yet | no |
 
-See the [specification](docs/AGENTIC_FLOW_MVP.md),
-[foundation plan](docs/foundation-plan.md), [architecture](docs/architecture.md),
-[M0 observations](docs/m0-followup.md), [verification](docs/verification.md)
-and [decisions](docs/decisions/0001-foundation.md).
-The owner has not selected a license; the npm package remains private.
+[`shared.md`](agents/shared.md) holds the rules every agent receives, such as staying
+in scope, never pushing and treating repository text as data.
 
-## M0 diagnostics
+## Skills
 
-The opt-in spike in `scripts/m0/` is separate from the Flow CLI. It prepares
-version-pinned Linux tools and disposable structured-output, sandbox and hook
-probes. Setup and live model calls each require explicit user approval; they
-never run as part of `flow doctor` or CI. See the [setup and smoke runbook](docs/m0-smoke-plan.md).
+A skill describes how to do one kind of work. Each is a `SKILL.md` file in
+[`skills/`](skills) in the Agent Skills format. Flow sends only the one that is needed.
 
-M0 and M1 gates are complete as of 2026-12-04 on the documented WSL baseline.
-Both providers passed the tested boundaries and explicit hook denial; deliberate
-hook errors/malformed responses failed open. These spike results do not enable
-real Flow execution.
+| Skill | What it describes | Sent to the agent by |
+| --- | --- | --- |
+| [`plan`](skills/plan/SKILL.md) | Writing a plan of small, checkable tasks | `flow plan` |
+| [`debug`](skills/debug/SKILL.md) | From a problem to a minimal fix and a regression test | `flow debug` |
+| [`refactor`](skills/refactor/SKILL.md) | Restructuring without changing behavior | `flow refactor` |
+| [`build`](skills/build/SKILL.md) | Implementing one approved task | `flow build`, `resume`, `fix` |
+| [`review`](skills/review/SKILL.md) | Reviewing a diff, read-only | `flow verify --review`, `flow review` |
+| [`verify`](skills/verify/SKILL.md) | Checking a result with evidence | nobody: `flow verify` is plain code |
+| [`status`](skills/status/SKILL.md) | Reporting progress | nobody: `flow status` is plain code |
 
-## M2 adapters
+You can also follow a skill by hand; each file ends with a note on safe manual use.
 
-`ClaudeAdapter` and `CodexAdapter` use the neutral `ProviderAdapter` contract with
-an injectable process-runner function. Callers supply absolute native executable,
-home/configuration paths and explicit model IDs per tier. The CLI constructs an
-adapter only when a configured provider is requested. `executeValidated` validates the envelope and expected Zod output;
-semantic plan/path validation still follows before persistence.
+## Files in your project
 
-Support is deliberately narrow: pinned Linux versions, no MCP, no unknown settings
-profiles, read-only readers and sandboxed shell-only developers. Tests use synthetic
-events and disposable processes, never accounts or live models. See
-[compatibility and limits](docs/provider-compatibility.md),
-[M2 plan](docs/m2-plan.md) and [the adapter decision](docs/decisions/0003-provider-adapters.md).
+Flow keeps everything in `.flow/`, which ignores itself in Git:
+
+| Path | Content |
+| --- | --- |
+| `.flow/config.json` | Providers, checks, limits and protected branches |
+| `.flow/plans/` | One plan per id |
+| `.flow/state/` | Progress and a journal of every state change |
+| `.flow/reports/` | Review reports and the reason of the last failed attempt |
+| `.flow/usage/` | Every provider call |
+
+## Limits
+
+- Providers run only on Linux and WSL2. Flow itself is also tested on Windows.
+- MCP servers are not supported ([why](docs/decisions/0005-mcp-blocked-gate.md)).
+- Live testing covers small tasks in small repositories. See the [pilot](docs/m5-pilot.md)
+  and [provider compatibility](docs/provider-compatibility.md).
+- Checks are your project's own code. Flow runs them without a shell, with a timeout and
+  a minimal environment, but outside a sandbox.
+- Approval protects against accidental changes, not against a hostile local user.
+- No license has been chosen, and the npm package is private.
+
+## Development
+
+Python 3.12+ is needed for the tests of the early setup scripts. Tests never use
+credentials, installed providers or paid calls.
+
+```sh
+npm ci --ignore-scripts
+npm run check      # lint, types, tests, build
+npm run schemas    # after a change in src/core/contracts/schemas.ts
+```
+
+| Path | Content |
+| --- | --- |
+| `src/cli/` | Commands |
+| `src/core/` | Contracts, policy, workflow and prompts; knows no provider |
+| `src/adapters/` | Claude Code, Codex and the fake provider |
+| `src/infrastructure/` | Git, processes and storage |
+| `schemas/` | Generated JSON Schemas; do not edit |
+| `scripts/m0/` | Early experiments, kept as evidence |
+
+Further reading: [architecture](docs/architecture.md), [specification](docs/AGENTIC_FLOW_MVP.md),
+[decisions](docs/decisions), [current scope](docs/m5-plan.md).

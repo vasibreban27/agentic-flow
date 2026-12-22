@@ -90,7 +90,7 @@ describe('flow review', { timeout: 120_000 }, () => {
     await expect(h.review(answer)).rejects.toThrow('Nothing to review');
     await expect(h.review(answer, '--base', 'nope')).rejects.toThrow('Unknown base');
     await expect(h.review(answer, '--base', '--output=x')).rejects.toThrow('Invalid base');
-    await expect(runCli(['review'], h.root)).rejects.toThrow('Usage: flow review');
+    await expect(runCli(['review'], h.root)).rejects.toThrow('flow configure default');
     await expect(runCli(['review', '--provider', 'claude', '--base'], h.root)).rejects.toThrow('Usage: flow review');
     expect(h.requests).toHaveLength(0);
   });

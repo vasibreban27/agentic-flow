@@ -11,13 +11,26 @@ export interface BuildPorts extends TaskPorts {
   // Provider calls already spent on this plan (planning and review included).
   spentCalls?(): Promise<number>;
   monotonicMs?(): number;
+  // True when the only changes are the ones Flow recorded after this task's failed check.
+  keptFailedChanges?(): Promise<boolean>;
 }
 
 const buildableKinds: ReadonlySet<PlanTask['kind']> = new Set<PlanTask['kind']>(['implement', 'docs', 'experiment']);
 const detailLimit = 8192;
 
-function cap(text: string): string {
+export function cap(text: string): string {
   return text.length > detailLimit ? `${text.slice(0, detailLimit - 3)}...` : text;
+}
+
+// Shared by every command that lets a worker write in the primary checkout.
+export async function assertCheckout(config: Config, ports: Pick<BuildPorts, 'git'>, kept?: () => Promise<boolean>): Promise<void> {
+  const branch = await ports.git.branch();
+  if (branch === null) throw new Error('Build needs a checked-out branch, not a detached HEAD');
+  if (config.branches.protected.includes(branch)) throw new Error(`Build refuses the protected branch ${branch}`);
+  const dirty = await ports.git.changes();
+  if (dirty.length > 0 && !(await kept?.() ?? false)) {
+    throw new Error(`Build needs a clean working tree; found ${dirty.length} changed path(s)`);
+  }
 }
 
 async function assertPreconditions(state: State, plan: Plan, config: Config, ports: BuildPorts, resume: boolean): Promise<void> {
@@ -37,11 +50,7 @@ async function assertPreconditions(state: State, plan: Plan, config: Config, por
   if (unsupported.length > 0) {
     throw new Error(`Build cannot run ${unsupported.map(task => `${task.id} (${task.kind})`).join(', ')}; only implement, docs and experiment tasks are supported`);
   }
-  const branch = await ports.git.branch();
-  if (branch === null) throw new Error('Build needs a checked-out branch, not a detached HEAD');
-  if (config.branches.protected.includes(branch)) throw new Error(`Build refuses the protected branch ${branch}`);
-  const dirty = await ports.git.changes();
-  if (dirty.length > 0) throw new Error(`Build needs a clean working tree; found ${dirty.length} changed path(s)`);
+  await assertCheckout(config, ports, resume && state.status === 'blocked' ? ports.keptFailedChanges : undefined);
   if (await ports.git.head() !== (resume ? state.expectedHead : plan.baseCommit)) {
     throw new Error(resume ? 'HEAD does not match the checkpoint' : 'HEAD is not the plan base commit; create a new draft');
   }

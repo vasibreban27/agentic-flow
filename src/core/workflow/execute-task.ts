@@ -33,7 +33,7 @@ export interface TaskHooks {
 
 export type TaskOutcome = { commit: string; stop?: never } | { commit?: never; stop: { reason: StopReason; detail: string } };
 
-function owned(file: string, owns: readonly string[]): boolean {
+export function owned(file: string, owns: readonly string[]): boolean {
   return owns.some(entry => file === entry || file.startsWith(`${entry}/`));
 }
 function protectedPath(file: string): boolean {

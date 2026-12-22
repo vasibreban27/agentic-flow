@@ -68,6 +68,9 @@ async function assertPreconditions(state: State, plan: Plan, config: Config, por
   if (sensitive.length > 0 && ports.adapter === undefined) {
     throw new Error(`Sensitive task(s) ${sensitive.map(task => task.id).join(', ')} need a review; run flow verify with --review --provider <id>`);
   }
+  if ((state.reviewFixes ?? 0) > 0 && ports.adapter === undefined) {
+    throw new Error('A plan with a review fix needs a new review; run flow verify with --review');
+  }
   return head;
 }
 

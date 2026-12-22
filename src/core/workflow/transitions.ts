@@ -55,7 +55,7 @@ export function assertConsistent(state: State, plan: Plan): void {
 
 function step(
   state: State, plan: Plan, now: string, event: EventName,
-  changes: { status?: Status; tasks?: TaskProgress[]; stop?: State['stop']; expectedHead?: string },
+  changes: { status?: Status; tasks?: TaskProgress[]; stop?: State['stop']; expectedHead?: string; reviewFixes?: number },
   taskId: string | null,
 ): State {
   const status = changes.status ?? state.status;
@@ -63,6 +63,7 @@ function step(
   const expectedHead = changes.expectedHead ?? state.expectedHead;
   const next = stateSchema.parse({
     ...state, status, stop, expectedHead, tasks: changes.tasks ?? state.tasks, seq: state.seq + 1,
+    ...(changes.reviewFixes === undefined ? {} : { reviewFixes: changes.reviewFixes }),
     lastEvent: {
       seq: state.seq + 1, at: now, event, from: state.status, to: status, taskId,
       stop: stop === null ? null : stop.reason, head: expectedHead,
@@ -190,6 +191,31 @@ export function finishBuild(state: State, plan: Plan, now: string): State {
   if (state.tasks.some(task => task.status !== 'verified')) fail('finish-build', state, null, 'tasks are not all verified');
   return step(state, plan, now, 'finish-build', { status: 'built' }, null);
 }
+
+const allVerified = (state: State): boolean => state.tasks.every(task => task.status === 'verified');
+const fixing = (state: State): boolean => state.status === 'running' && allVerified(state) && (state.reviewFixes ?? 0) > 0;
+
+// Starting a fix is a person's decision about the review findings, so it leaves a `decision` stop.
+export function startFix(state: State, plan: Plan, now: string): State {
+  requireStatus('start-fix', state, ['blocked']);
+  if (state.stop?.reason !== 'decision' || state.stop.taskId !== null || !allVerified(state)) {
+    fail('start-fix', state, null, 'a fix needs blocking review findings and verified tasks');
+  }
+  return step(state, plan, now, 'start-fix', { status: 'running', stop: null, reviewFixes: (state.reviewFixes ?? 0) + 1 }, null);
+}
+export function fixBuilt(state: State, plan: Plan, commit: string, now: string): State {
+  if (!fixing(state)) fail('finish-fix', state, null, 'no review fix is running');
+  return step(state, plan, now, 'finish-fix', { status: 'built', expectedHead: commit }, null);
+}
+export function fixStopped(
+  state: State, plan: Plan, input: { reason: StopReason; detail: string; counted: boolean }, now: string,
+): State {
+  if (!fixing(state)) fail('block', state, null, 'no review fix is running');
+  return step(state, plan, now, 'block', {
+    status: 'blocked', stop: { reason: input.reason, taskId: null, detail: input.detail },
+    reviewFixes: (state.reviewFixes ?? 0) - (input.counted ? 0 : 1),
+  }, null);
+}
 export function startVerify(state: State, plan: Plan, now: string): State {
   requireStatus('start-verify', state, ['built']);
   return step(state, plan, now, 'start-verify', { status: 'verifying' }, null);
@@ -224,6 +250,11 @@ export function reconcile(state: State, plan: Plan, observed: Observed, now: str
     && observed.trailer.planId === plan.id && observed.trailer.planId === state.planId
     && observed.trailer.taskId === only.id) {
     return verify(state, plan, only.id, observed.head, now, 'reconcile');
+  }
+  // The same crash window for a review fix, which belongs to no plan task.
+  if (fixing(state) && observed.parent === state.expectedHead
+    && observed.trailer?.planId === plan.id && observed.trailer.taskId === 'review-fix') {
+    return step(state, plan, now, 'reconcile', { status: 'built', expectedHead: observed.head }, null);
   }
   throw new Error(`HEAD moved outside Flow (expected ${state.expectedHead}, found ${observed.head}); inspect the branch and re-approve`);
 }

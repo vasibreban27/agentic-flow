@@ -61,7 +61,8 @@ anything else throws. Plan status: `draft -> approved` (approve), `approved -> r
 (`startRun`), `running -> built` (`finishBuild`, all tasks verified), `built -> verifying`,
 `verifying -> verified`, `verified -> complete`, and `running|verifying -> blocked` (`block`)
 with `blocked -> running` (`resumeRun`). A `scope`, `decision` or `limit` stop needs
-`approvedRecovery: true` to resume; `blocked` does not.
+`approvedRecovery: true` to resume; `blocked` does not. `startFix` leaves the `decision` stop of a
+review (`blocked -> running`) and `fixBuilt` returns to `built` with the fix commit (ADR 0006).
 
 Task progress is `{ id, status, attempts, commit }`: `pending -> running` (`startTask`,
 attempts + 1, one task at a time, dependencies verified) `-> built -> verified` (commit

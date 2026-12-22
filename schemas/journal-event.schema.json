@@ -25,6 +25,8 @@
         "integrate-wave",
         "block",
         "finish-build",
+        "start-fix",
+        "finish-fix",
         "start-verify",
         "verify-passed",
         "complete",
