@@ -52,6 +52,22 @@ describe('retry after a failed attempt', { timeout: 120_000 }, () => {
   });
 });
 
+describe('review after a retry', { timeout: 120_000 }, () => {
+  it.each([[1, true], [0, false]])('passes on the corrected check failure only when there was one (%i failed)', async (failures, told) => {
+    const h = await setup(async (request, call, write) => {
+      if (request.role === 'reviewer') return review();
+      await write(call <= failures ? 'bad\n' : 'good\n');
+      return report(request.taskId);
+    });
+    await h.flow('build', 'demo', '--provider', 'claude');
+    if (failures > 0) await h.flow('resume', 'demo', '--provider', 'claude');
+    expect(await h.flow('verify', 'demo', '--review', '--provider', 'claude')).toMatchObject({ status: 'complete' });
+    const { prompt } = h.requests.at(-1)!;
+    expect(prompt.includes('# Corrected check failure')).toBe(told);
+    expect(prompt.includes('expected good, got bad')).toBe(told);
+  });
+});
+
 describe('default provider', { timeout: 120_000 }, () => {
   it('is used when --provider is omitted, and an explicit one wins', async () => {
     const h = await setup(async (request, _call, write) => {

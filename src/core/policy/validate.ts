@@ -1,7 +1,7 @@
 import { assertNotVersionOne, configSchema, planSchema } from '../contracts/schemas.js';
 import type { Config, Plan } from '../contracts/schemas.js';
 import { scopesOverlap } from './scopes.js';
-import { assertUnprotected, confinedPath, relativePath } from './paths.js';
+import { assertUnprotected, confinedPath, containsPath, relativePath } from './paths.js';
 
 export async function validateConfig(input: unknown, root: string): Promise<Config> {
   assertNotVersionOne(input, 'config');
@@ -14,6 +14,18 @@ export async function validateConfig(input: unknown, root: string): Promise<Conf
     relativePath(link);
     assertUnprotected(link);
     if (scopesOverlap([link], links.slice(0, index))) throw new Error(`Overlapping worktree link: ${link}`);
+  }
+  for (const file of config.execution.readablePaths ?? []) {
+    if (/[\x00-\x1f]/.test(file) || /(?:^|[\\/])\.\.?(?:[\\/]|$)/.test(file)) throw new Error(`Readable path must be plain, without . or ..: ${file}`);
+    if (/^(?:[A-Za-z]:)?[\\/]*$/.test(file)) throw new Error('A readable path cannot be a whole drive or the filesystem root');
+    if (containsPath(file, root)) throw new Error(`Readable path contains the project itself: ${file}`);
+    for (const settings of Object.values(config.providers ?? {})) {
+      if (settings === undefined) continue;
+      if (containsPath(file, settings.home)) throw new Error(`Readable path would expose the whole home directory: ${file}`);
+      if (containsPath(file, settings.configDirectory) || containsPath(settings.configDirectory, file)) {
+        throw new Error(`Readable path would expose a provider account directory: ${file}`);
+      }
+    }
   }
   for (const [id, check] of Object.entries(config.checks)) {
     if (!('executable' in check)) continue;

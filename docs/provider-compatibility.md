@@ -11,10 +11,11 @@ Recorded 2026-12-04. M2 uses no live model calls and adds no dependencies. The M
 | Prompt | stdin | stdin (`-`) |
 | Result | successful `result` + `structured_output` | last completed agent message + `turn.completed` |
 | Unknown usage | null | null |
-| Readers | restricted Read/Glob/Grep, no shell/write tools | native read-only sandbox |
-| Developers | sandboxed Bash only, 8-turn limit | native workspace-write, bounded invocation |
+| Readers | restricted Read/Glob/Grep, no shell/write tools | native permission profile, workspace read-only |
+| Developers | sandboxed Bash only, 8-turn limit | native permission profile, workspace writable, bounded invocation |
 | Hooks | no installation/readiness claim (`nativeHooks: false`) | effective native trust plus reviewed hashes required for enabled hooks |
 | MCP | disabled; nonempty requests blocked | disabled; nonempty requests blocked |
+| Reads outside the workspace | `blockReadsOutsideWorkingDirectories` plus named directories | profile: system files, own package, named directories; account directory denied |
 
 ## Invocation and gates
 

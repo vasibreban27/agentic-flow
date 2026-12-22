@@ -15,6 +15,10 @@ export interface RuntimeOptions {
   configDirectory: string;
   models: Readonly<Record<AgentRequest['tier'], string>>;
   runner?: ProcessRunner;
+  // Existing directories outside the workspace that the agent may read, never write.
+  readablePaths?: readonly string[];
+  // Workspace-relative dependency links that Flow created in a linked worktree.
+  worktreeLinks?: readonly string[];
 }
 // Metadata only: configuration can itself contain credentials. Do not parse it.
 export async function configurationExists(file: string): Promise<boolean> {
@@ -45,6 +49,34 @@ async function linkedPrimary(root: string): Promise<string | null> {
     if (await realpath(path.join(primary, '.git')) !== common) return null;
     return primary;
   } catch { return null; }
+}
+function inside(parent: string, child: string): boolean {
+  const relative = path.relative(parent, child);
+  return relative === '' || (!relative.startsWith(`..${path.sep}`) && relative !== '..' && !path.isAbsolute(relative));
+}
+// Real paths the agent may read besides its workspace and the system: the configured ones and, in a
+// linked worktree, the primary repository's Git data and dependency directories. The configured
+// ones were validated as text, so a symlink that leads to an account or home directory throws here.
+export async function readableOutside(cwd: string, options: RuntimeOptions): Promise<string[]> {
+  const home = await realpath(options.home).catch(() => options.home);
+  const found = new Set<string>();
+  for (const configured of options.readablePaths ?? []) {
+    const real = await realpath(configured).catch(() => null);
+    if (real === null) continue;
+    if (inside(real, home) || inside(real, options.configDirectory) || inside(options.configDirectory, real) || inside(real, cwd)) {
+      throw new Error('A readable path leads to the workspace, a home or a provider account directory');
+    }
+    found.add(configured).add(real);
+  }
+  const primary = await linkedPrimary(cwd);
+  if (primary !== null) {
+    found.add(path.join(primary, '.git'));
+    for (const link of options.worktreeLinks ?? []) {
+      const target = await realpath(path.join(cwd, link)).catch(() => null);
+      if (target !== null && target === await realpath(path.join(primary, link)).catch(() => null)) found.add(target);
+    }
+  }
+  return [...found];
 }
 export async function projectHasConfiguration(cwd: string, names: readonly string[]): Promise<boolean> {
   for (let directory = cwd; ; directory = path.dirname(directory)) {
@@ -106,10 +138,6 @@ export function interrupted(signal: AbortSignal, deadline: AbortSignal, result?:
 }
 export function requestSupported(request: AgentRequest, options: RuntimeOptions): boolean {
   try {
-    const inside = (parent: string, child: string) => {
-      const relative = path.relative(parent, child);
-      return relative === '' || (!relative.startsWith(`..${path.sep}`) && relative !== '..' && !path.isAbsolute(relative));
-    };
     return path.isAbsolute(request.cwd) && Number.isSafeInteger(request.timeoutMs) && request.timeoutMs > 0
       && !inside(request.cwd, options.configDirectory) && !inside(options.configDirectory, request.cwd)
       && request.timeoutMs <= 86400000 && request.allowedMcpServers.length === 0

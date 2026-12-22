@@ -2,7 +2,8 @@ import { runProcess } from '../infrastructure/process/runner.js';
 import type { ProviderReadiness } from './readiness.js';
 
 // `configured` describes the current repository; null when it has no Flow configuration.
-export async function doctor(cwd: string, runner = runProcess, configured: ProviderReadiness[] | null = null) {
+export async function doctor(cwd: string, runner = runProcess, configured: ProviderReadiness[] | null = null,
+  hidden: readonly string[] = []) {
   const definitions = [
     { id: 'git', executable: 'git', args: ['--version'], flags: [] },
     { id: 'claude', executable: 'claude', args: ['--help'], flags: ['--json-schema', '--permission-mode', '--strict-mcp-config'] },
@@ -30,6 +31,7 @@ export async function doctor(cwd: string, runner = runProcess, configured: Provi
       'Help flags are advertisements, not verified capabilities. `configured` shows what Flow would actually run.',
       'Ready means the local prerequisites passed. Sign-in, quota and model access are checked only by a real call.',
       'MCP servers are not supported (ADR 0005).',
+      ...(hidden.length > 0 ? [`Agents cannot run these checks while they work, only Flow can afterwards: ${hidden.join(', ')}. To allow it: flow configure readable <directory of the tool>`] : []),
       ...(process.platform === 'win32' ? ['Real providers run only on Linux or WSL2.'] : []),
     ],
   };

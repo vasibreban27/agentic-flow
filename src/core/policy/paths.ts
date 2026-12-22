@@ -55,3 +55,10 @@ export async function confinedPath(root: string, input: string, allowRoot = fals
   }
   return target;
 }
+
+// Compares absolute path text from the configuration by whole segments; true when they are equal.
+export function containsPath(parent: string, child: string): boolean {
+  const parts = (value: string) => value.split(/[\\/]+/).filter(part => part !== '');
+  const inner = parts(child);
+  return parts(parent).every((part, index) => part === inner[index]);
+}

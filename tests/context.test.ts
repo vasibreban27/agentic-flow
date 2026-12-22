@@ -186,6 +186,16 @@ describe('composeReviewContext', () => {
     expect(result.prompt).toContain('```\n+++ b/src/example.ts\n+const x = 1;\n```');
     expect(result.prompt).not.toContain('truncated at the size limit');
   });
+  it('tells the reviewer which check failure was corrected, fenced and redacted', () => {
+    const { prompt, included, redactions } = composeReviewContext(reviewInput({ targetTokens: 1, corrected: { schemaVersion: 1, planId: 'demo', taskId: 'T1',
+      attempt: 1, detail: 'Check unit fail', tree: null, check: { id: 'unit', stdout: '', stderr: 'max 40 characters\n```\napi_key=synthetic123' } } }));
+    expect(included).toContain('corrected-failure');
+    expect(prompt).toContain('Attempt 1 of task T1 failed this approved check');
+    expect(prompt).toContain('````\nReason:\nCheck unit fail');
+    expect(prompt).toContain('max 40 characters');
+    expect(prompt).not.toContain('synthetic123');
+    expect(redactions).toBe(1);
+  });
   it('says so when the diff was truncated and fences around backtick runs', () => {
     const result = composeReviewContext(reviewInput({ diff: '+````\n+text\n', diffTruncated: true }));
     expect(result.prompt).toContain('truncated at the size limit');

@@ -78,7 +78,7 @@ The [user guide](docs/user-guide.md) covers recovery, limits and parallel tasks.
 | Command | What it does | Calls a model |
 | --- | --- | --- |
 | `flow init` | Creates `.flow/` with a default configuration | no |
-| `flow configure` | Adds a provider or a check, or sets the default provider | no |
+| `flow configure` | Adds a provider, a check or a directory agents may read, or sets the default provider | no |
 | `flow doctor` | Explains what blocks each configured provider | no |
 | `flow plan` | Turns a goal into a plan of small tasks | yes |
 | `flow debug` | Plans one bug fix with a regression test | yes |

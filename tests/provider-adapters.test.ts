@@ -1,17 +1,18 @@
-import { access, mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
+import { access, mkdir, readFile, realpath, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { ClaudeAdapter } from '../src/adapters/claude/index.js';
 import { CodexAdapter } from '../src/adapters/codex/index.js';
 import type { CodexOptions } from '../src/adapters/codex/index.js';
+import { readableOutside } from '../src/adapters/shared.js';
 import { executeValidated } from '../src/core/contracts/execute.js';
 import type { AgentRequest, ProviderAdapter } from '../src/core/contracts/adapter.js';
 import { executionResultSchema, planSchema, reviewReportSchema, taskReportSchema } from '../src/core/contracts/schemas.js';
 import { validatePlan } from '../src/core/policy/validate.js';
 import { runProcess } from '../src/infrastructure/process/runner.js';
 import type { ProcessRequest } from '../src/infrastructure/process/runner.js';
-import { defaultConfig, samplePlan, tempRoot } from './helpers.js';
+import { defaultConfig, fixtureRepo, git, samplePlan, tempRoot } from './helpers.js';
 import { claudeFixture, codexFixture, fakeRuntime, processResult } from './provider-helpers.js';
 
 const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
@@ -165,8 +166,10 @@ it('creates an exclusive temporary Codex schema, uses native policies and cleans
   expect((await adapter.execute({ ...request, access: 'workspace-write', role: 'developer' }, new AbortController().signal)).status).toBe('blocked');
   await expect(access(schemaFile)).rejects.toThrow();
   const execution = calls.find(modelCall)!;
-  expect(execution.args).toEqual(expect.arrayContaining(['--no-daemon', 'never', 'workspace-write', 'mcp_servers={}']));
+  expect(execution.args).toEqual(expect.arrayContaining(['--no-daemon', 'never', 'default_permissions="flow"', 'mcp_servers={}']));
   expect(execution.args).not.toContain('--ignore-user-config');
+  // Codex ignores permission profiles as soon as a native sandbox mode is passed.
+  expect(execution.args).not.toContain('--sandbox');
   expect(execution.args.some(arg => arg.includes('bypass'))).toBe(false);
 });
 it('rejects project Codex configuration without reading or overwriting it', async () => {
@@ -243,4 +246,74 @@ it.skipIf(platform.value === 'win32')('pipes a prompt through the real runner in
     const adapter = provider === 'claude' ? new ClaudeAdapter({ ...runtime, runner: fake.runner }) : new CodexAdapter({ ...runtime, runner: fake.runner });
     expect((await executeValidated(adapter, request, payload, new AbortController().signal)).status).toBe('ok');
   }
+});
+
+describe('reads outside the workspace', () => {
+  const developer = (request: AgentRequest): AgentRequest => ({ ...request, access: 'workspace-write', role: 'developer' });
+  const claudeSettings = (call: ProcessRequest) => JSON.parse(call.args[call.args.indexOf('--settings') + 1]!);
+  const codexProfileOf = (call: ProcessRequest) => call.args.find(arg => arg.startsWith('permissions.flow='))!;
+  const toml = (file: string) => JSON.stringify(file);
+
+  it('lets Claude read only the workspace and the configured directories', async () => {
+    const tool = await tempRoot();
+    const { adapter, request, calls, runtime } = await setup('claude', {}, { readablePaths: [tool, path.join(tool, 'missing')] });
+    await adapter.execute(request, new AbortController().signal);
+    await adapter.execute(developer(request), new AbortController().signal);
+    for (const call of calls.filter(modelCall)) {
+      const { permissions, sandbox } = claudeSettings(call);
+      expect(permissions.blockReadsOutsideWorkingDirectories).toBe(true);
+      expect(sandbox.filesystem.denyRead).toEqual([await realpath(runtime.configDirectory)]);
+      expect(sandbox.filesystem.allowRead).toContain(await realpath(tool));
+      expect(sandbox.filesystem.allowRead.join()).not.toContain('missing');
+      expect(sandbox.filesystem.denyWrite).toEqual(expect.arrayContaining(sandbox.filesystem.allowRead));
+    }
+  });
+
+  it('gives Codex a profile without its account directory and checks that profile before the call', async () => {
+    const tool = await tempRoot();
+    const { adapter, request, calls, runtime } = await setup('codex', {}, { readablePaths: [tool] });
+    const account = await realpath(runtime.configDirectory);
+    await adapter.execute(request, new AbortController().signal);
+    await adapter.execute(developer(request), new AbortController().signal);
+    const [reader, writer] = calls.filter(modelCall);
+    expect(codexProfileOf(reader!)).toContain('":workspace_roots"={"."="read"}');
+    expect(codexProfileOf(writer!)).toContain('":workspace_roots"={"."="write"}');
+    const probes = calls.filter(call => call.args[0] === 'sandbox');
+    for (const [index, call] of [reader!, writer!].entries()) {
+      const profile = codexProfileOf(call);
+      expect(profile).toContain(`${toml(account)}="deny"`);
+      expect(profile).toContain(`${toml(await realpath(tool))}="read"`);
+      expect(profile).toContain('network={enabled=false}');
+      expect(codexProfileOf(probes[index]!)).toBe(profile);
+      expect(probes[index]!.args.slice(-4)).toEqual(['/usr/bin/test', '!', '-r', account]);
+    }
+  });
+
+  it.each(['claude', 'codex'] as const)('%s blocks a readable path that leads to a home or account directory', async provider => {
+    for (const target of ['home', 'auth', 'workspace', '.']) {
+      const { root, request, runtime, calls } = await setup(provider);
+      const link = path.join(await tempRoot(), 'link');
+      await symlink(path.resolve(root, '..', target), link, 'junction');
+      const options = { ...runtime, readablePaths: [link] };
+      const adapter = provider === 'claude' ? new ClaudeAdapter(options) : new CodexAdapter(options);
+      expect((await adapter.execute(request, new AbortController().signal)).status, target).toBe('blocked');
+      expect(calls.some(modelCall), target).toBe(false);
+    }
+  });
+
+  it('adds only Git data and Flow dependency links of a linked worktree', async () => {
+    Object.defineProperty(process, 'platform', platform); // real Git and paths of this host
+    const primary = await fixtureRepo();
+    const worktree = path.join(await tempRoot(), 'tree');
+    await git(primary, ['worktree', 'add', '-b', 'worker', worktree]);
+    const elsewhere = await tempRoot();
+    for (const name of ['node_modules', 'swapped']) await mkdir(path.join(primary, name));
+    await symlink(path.join(primary, 'node_modules'), path.join(worktree, 'node_modules'), 'junction');
+    await symlink(elsewhere, path.join(worktree, 'swapped'), 'junction');
+    const options = { executable: process.execPath, home: await tempRoot(), configDirectory: await tempRoot(),
+      models: { economy: 'e', balanced: 'b', advanced: 'a' }, worktreeLinks: ['node_modules', 'swapped', 'absent'] };
+    const real = await realpath(primary);
+    expect(await readableOutside(await realpath(worktree), options)).toEqual([path.join(real, '.git'), path.join(real, 'node_modules')]);
+    expect(await readableOutside(real, options)).toEqual([]);
+  });
 });

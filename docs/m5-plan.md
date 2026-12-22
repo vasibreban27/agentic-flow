@@ -75,5 +75,7 @@ Requested by the user on 2026-12-21:
 - `flow resume` tells the agent why its last attempt failed, `flow fix` repairs blocking
   review findings, and `defaultProvider` is used when `--provider` is omitted
   ([ADR 0006](decisions/0006-retry-and-review-fix.md)).
+- Agents read only the project, system files and named directories
+  ([ADR 0007](decisions/0007-confined-agent-reads.md)).
 
 Still open: MCP (ADR 0005) and native Windows provider execution.

@@ -30,7 +30,7 @@ import { composeBuildContext, composeDiffReviewerContext, composePlanningContext
 import { parseFlags } from './args.js';
 import { parseConfigure } from './configure.js';
 import { doctor } from './doctor.js';
-import { providerReadiness } from './readiness.js';
+import { hiddenChecks, providerReadiness } from './readiness.js';
 import { headCommit, repositoryRoot } from './git.js';
 import { createAdapter } from './providers.js';
 import type { AdapterFactory } from './providers.js';
@@ -41,6 +41,7 @@ const help = `Agentic Flow
   flow init
   flow configure provider <claude|codex> --executable <path> --config-directory <path> --model <name> [--home <path>]
   flow configure check <check-id> [--timeout <seconds>] -- <executable> [argument...]
+  flow configure readable <absolute-directory>
   flow configure default <fake|claude|codex>
   flow plan <goal> --id <plan-id> [--provider <fake|claude|codex>]
   flow debug <problem> --id <plan-id> [--provider <claude|codex>]
@@ -59,6 +60,8 @@ const help = `Agentic Flow
   flow context <plan-id> <task-id>
 
 Doctor explains whether the configured providers can run here; it calls no model.
+Agents read only the project, system files and the directories added with \`configure readable\`,
+for example a virtual environment that a check uses.
 Configure adds one provider or process check and never replaces one; \`configure default\` sets the
 provider used when --provider is omitted. While it is fake, --provider is required.
 Debug creates a one-task bugfix plan with a regression test; refactor creates at most 4 tasks
@@ -94,7 +97,8 @@ export async function runCli(args: readonly string[], cwd: string, deps: CliDeps
   }
   if (command === 'doctor') {
     if (rest.length) throw new Error('doctor takes no arguments');
-    return doctor(cwd, undefined, await configuredProviders(cwd, deps));
+    const found = await configuredProviders(cwd, deps);
+    return doctor(cwd, undefined, found?.providers ?? null, found?.hidden);
   }
   if (!['init', 'configure', 'clean', 'plan', 'debug', 'refactor', 'review', 'approve', 'status', 'usage', 'attest', 'build', 'verify', 'fix', 'resume', 'discover', 'context'].includes(command)) throw new Error(`Unknown or unavailable command: ${command}`);
   if ((command === 'init' || command === 'discover') && rest.length) throw new Error(`${command} takes no arguments`);
@@ -226,6 +230,14 @@ export async function runCli(args: readonly string[], cwd: string, deps: CliDeps
       && await repository.changesFingerprint(root) === failure.tree;
     return { failure, kept };
   };
+  // The last failed check that a later attempt corrected: the reviewer should know what that check demanded.
+  const correctedFailure = async (state: State): Promise<TaskFailure | undefined> => {
+    if (!await store.exists(failureName)) return undefined;
+    const failure = taskFailureSchema.parse(await store.read(failureName));
+    const task = state.tasks.find(item => item.id === failure.taskId);
+    return failure.planId === planId && failure.check !== null && task?.status === 'verified'
+      && task.attempts > failure.attempt ? failure : undefined;
+  };
   // An omitted --provider means the configured default. `fake` only demonstrates planning, so it is never implied.
   const chooseProvider = (config: Config): string => {
     if (provider !== undefined) return provider;
@@ -258,7 +270,7 @@ export async function runCli(args: readonly string[], cwd: string, deps: CliDeps
         git: { ...gitPorts(), diff: (base, tip, maxBytes) => repository.diff(root, base, tip, maxBytes) },
         root, runCheck: processCheck, ...(adapter === undefined ? {} : { adapter }),
         composeReview: async (current, diff, truncated) =>
-          (await composeReviewerContext(root, store, plan, config, current, diff, truncated)).prompt,
+          (await composeReviewerContext(root, store, plan, config, current, diff, truncated, await correctedFailure(current))).prompt,
         saveReport: async entry => { await store.write(reportName, entry); return `.flow/${reportName}`; },
         save: next => saveState(store, planId, next), now: () => new Date().toISOString(), signal: abort.signal,
       }, resuming);
@@ -566,7 +578,7 @@ async function configuredProviders(cwd: string, deps: CliDeps) {
   const store = new JsonStore(root);
   if (!await store.exists('config.json')) return null;
   const config = await validateConfig(await store.read('config.json'), root);
-  return providerReadiness(root, config, id => adapterFor(deps, id, config));
+  return { providers: await providerReadiness(root, config, id => adapterFor(deps, id, config)), hidden: hiddenChecks(config) };
 }
 
 function adapterFor(deps: CliDeps, id: string, config: Config) {

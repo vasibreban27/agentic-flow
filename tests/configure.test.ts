@@ -52,6 +52,29 @@ describe('flow configure', { timeout: 60_000 }, () => {
   });
 });
 
+describe('readable directories', { timeout: 60_000 }, () => {
+  it('adds a directory, passes it to the adapter and refuses unsafe ones', async () => {
+    const h = await repo();
+    await h.configure('provider', 'claude', '--executable', '/opt/claude', '--config-directory', '/home/me/.config/account', '--model', 'sonnet', '--home', '/home/me');
+    await h.configure('check', 'unit', '--', '/home/me/venv/bin/python', '-m', 'pytest');
+    await h.configure('check', 'system', '--', '/usr/bin/true');
+    const adapter = scriptedAdapter(() => { throw new Error('no model call'); });
+    const notes = async () => (await runCli(['doctor'], h.root, { adapter: () => adapter }) as { limitations: string[] }).limitations.join('\n');
+    expect(await notes()).toContain('only Flow can afterwards: unit.');
+    const before = await h.read();
+    for (const [target, message] of [
+      ['venv', 'absolute path'], ['/', 'whole drive'], ['C:\\', 'whole drive'], ['/home', 'home directory'], ['/home/me/', 'home directory'],
+      ['/home/me/.config', 'account directory'], ['/home/me/.config/account/x', 'account directory'], ['/home/me/venv/../.ssh', 'without . or ..'],
+      [h.root, 'contains the project'],
+    ] as [string, string][]) await expect(h.configure('readable', target), target).rejects.toThrow(message);
+    expect(await h.read()).toEqual(before);
+    expect(await h.configure('readable', '/home/me/venv')).toMatchObject({ configured: 'execution.readablePaths' });
+    await expect(h.configure('readable', '/home/me/venv')).rejects.toThrow('already readable');
+    expect((await h.read()).execution.readablePaths).toEqual(['/home/me/venv']);
+    expect(await notes()).not.toContain('only Flow can afterwards');
+  });
+});
+
 describe('provider readiness', { timeout: 60_000 }, () => {
   it('names what blocks a provider and is ready only when nothing does', async () => {
     const root = await fixtureRepo();

@@ -4,11 +4,20 @@ import { codexConfiguration, codexVersion } from '../adapters/codex/index.js';
 import { configurationExists, projectHasConfiguration } from '../adapters/shared.js';
 import type { ProviderAdapter } from '../core/contracts/adapter.js';
 import type { Config } from '../core/contracts/schemas.js';
+import { containsPath } from '../core/policy/paths.js';
 
 const known = {
   claude: { ...claudeConfiguration, version: claudeVersion },
   codex: { ...codexConfiguration, version: codexVersion },
 };
+
+// Checks whose executable the agents cannot start themselves. Flow still runs them after each task.
+export function hiddenChecks(config: Config): string[] {
+  const homes = Object.values(config.providers ?? {}).flatMap(settings => settings === undefined ? [] : [settings.home]);
+  return Object.entries(config.checks).flatMap(([id, check]) => 'executable' in check
+    && [...homes, '/mnt'].some(root => containsPath(root, check.executable))
+    && !(config.execution.readablePaths ?? []).some(root => containsPath(root, check.executable)) ? [id] : []);
+}
 
 export interface ProviderReadiness { id: string; ready: boolean; reasons: string[] }
 
