@@ -1,8 +1,10 @@
 import { FakeAdapter } from '../adapters/fake/index.js';
+import type { McpGrant } from '../core/contracts/adapter.js';
 import type { Check, Config, Plan, State, TaskFailure } from '../core/contracts/schemas.js';
-import { configSchema, defaultConfig, idSchema, parseState, planSchema, reviewReportSchema, taskFailureSchema } from '../core/contracts/schemas.js';
+import { configSchema, defaultConfig, idSchema, mcpServerSchema, parseState, planSchema, reviewReportSchema, taskFailureSchema } from '../core/contracts/schemas.js';
 import { executeValidated } from '../core/contracts/execute.js';
 import { assertUnprotected, confinedPath } from '../core/policy/paths.js';
+import { externalWrites, plannerGrants, planOutputSchema, taskGrants } from '../core/policy/mcp.js';
 import { assertShortcutPlan, assertShortcutReady } from '../core/policy/shortcuts.js';
 import { validateConfig, validatePlan } from '../core/policy/validate.js';
 import { approve, assertBinding, draftState, hash } from '../core/state/approval.js';
@@ -24,6 +26,7 @@ import { readReviewDiff } from '../infrastructure/git/review-diff.js';
 import * as repository from '../infrastructure/git/repository.js';
 import { cleanWorktrees } from '../infrastructure/git/cleanup.js';
 import type { WorkerWorktree } from '../infrastructure/git/worktrees.js';
+import { assertServersReady, listTools } from '../infrastructure/mcp/client.js';
 import { runParallelWave } from '../infrastructure/git/parallel-wave.js';
 import type { WaveCheckpoint } from '../infrastructure/git/parallel-wave.js';
 import { composeBuildContext, composeDiffReviewerContext, composePlanningContext, composeReviewerContext } from './context.js';
@@ -41,11 +44,13 @@ const help = `Agentic Flow
   flow init
   flow configure provider <claude|codex> --executable <path> --config-directory <path> --model <name> [--home <path>]
   flow configure check <check-id> [--timeout <seconds>] -- <executable> [argument...]
+  flow configure mcp <server-id> --url <https-url> --purpose <text> [--token-env <NAME>] [--read <tool,tool>] [--write <tool,tool>]
   flow configure readable <absolute-directory>
   flow configure default <fake|claude|codex>
-  flow plan <goal> --id <plan-id> [--provider <fake|claude|codex>]
-  flow debug <problem> --id <plan-id> [--provider <claude|codex>]
-  flow refactor <goal> --id <plan-id> [--provider <claude|codex>]
+  flow mcp [<https-url> [--token-env <NAME>]]
+  flow plan <goal> --id <plan-id> [--provider <fake|claude|codex>] [--mcp <server,server>]
+  flow debug <problem> --id <plan-id> [--provider <claude|codex>] [--mcp <server,server>]
+  flow refactor <goal> --id <plan-id> [--provider <claude|codex>] [--mcp <server,server>]
   flow review [--provider <claude|codex>] [--base <branch|commit>]
   flow approve <plan-id>
   flow status <plan-id>
@@ -69,7 +74,12 @@ that keep behavior. Both need a process check and use the same approve, build an
 Review reads tracked changes against HEAD, or this branch since --base, and needs no plan.
 Fake planning demonstrates validation and approval; it does not implement the goal.
 claude and codex run only from providers.<id> in .flow/config.json (changing it invalidates approval).
-Real providers use pinned native prerequisites; the CLI never starts one in tests.
+Real providers need a tested CLI version or later. Before its first use, a newer one must pass a
+local check of its sandbox that calls no model.
+Mcp lists the tools of a remote MCP server, or checks every enabled server. It calls no tool.
+An agent reaches a server only when its approved task names it, and only the tools you allowed;
+--mcp also lets the planner use the read tools. Tokens stay in the environment variable you name.
+What a write tool changes is outside the repository and Flow cannot undo it.
 Attest records that a person completed every item of a manual check's checklist.
 Build runs approved tasks sequentially unless --parallel 2 is explicitly set in
 an approved maxParallel=2 configuration. Parallel workers use separate worktrees.
@@ -100,7 +110,16 @@ export async function runCli(args: readonly string[], cwd: string, deps: CliDeps
     const found = await configuredProviders(cwd, deps);
     return doctor(cwd, undefined, found?.providers ?? null, found?.hidden);
   }
-  if (!['init', 'configure', 'clean', 'plan', 'debug', 'refactor', 'review', 'approve', 'status', 'usage', 'attest', 'build', 'verify', 'fix', 'resume', 'discover', 'context'].includes(command)) throw new Error(`Unknown or unavailable command: ${command}`);
+  if (command === 'mcp' && args.length > 1) {
+    const usage = 'Usage: flow mcp [<https-url> [--token-env <NAME>]]';
+    const flags = parseFlags(rest.slice(1), ['--token-env'], [], usage);
+    const url = mcpServerSchema.shape.url.safeParse(rest[0]);
+    if (!url.success) throw new Error(`${usage}; the address ${url.error.issues[0]?.message ?? 'is invalid'}`);
+    const tokenEnv = mcpServerSchema.shape.tokenEnv.parse(flags.get('--token-env') ?? null);
+    try { return { url: url.data, tools: await listTools({ url: url.data, tokenEnv }) }; }
+    catch (error) { throw new Error(`The MCP server is not usable: ${error instanceof Error ? error.message : String(error)}`); }
+  }
+  if (!['init', 'mcp', 'configure', 'clean', 'plan', 'debug', 'refactor', 'review', 'approve', 'status', 'usage', 'attest', 'build', 'verify', 'fix', 'resume', 'discover', 'context'].includes(command)) throw new Error(`Unknown or unavailable command: ${command}`);
   if ((command === 'init' || command === 'discover') && rest.length) throw new Error(`${command} takes no arguments`);
   let id: string | undefined;
   let goal: string | undefined;
@@ -109,6 +128,7 @@ export async function runCli(args: readonly string[], cwd: string, deps: CliDeps
   let provider: string | undefined;
   let review = false;
   let baseRef: string | undefined;
+  let planningServers: string[] = [];
   const mode = command === 'debug' || command === 'refactor' ? command : 'plan';
   let parallel = false;
   const change = command === 'configure' ? parseConfigure(rest) : undefined;
@@ -157,14 +177,15 @@ export async function runCli(args: readonly string[], cwd: string, deps: CliDeps
     baseRef = flags.get('--base');
     id = `review-${new Date().toISOString().replace(/[^0-9]/g, '')}`;
   } else if (command === 'plan' || command === 'debug' || command === 'refactor') {
-    const usage = `Usage: flow ${command} <${command === 'debug' ? 'problem' : 'goal'}> --id <plan-id> [--provider <id>]`;
+    const usage = `Usage: flow ${command} <${command === 'debug' ? 'problem' : 'goal'}> --id <plan-id> [--provider <id>] [--mcp <server,server>]`;
     goal = rest[0];
     if (goal === undefined || goal.startsWith('--')) throw new Error(usage);
-    const flags = parseFlags(rest.slice(1), ['--provider', '--id'], [], usage);
+    const flags = parseFlags(rest.slice(1), ['--provider', '--id', '--mcp'], [], usage);
+    planningServers = [...new Set(flags.get('--mcp')?.split(',').map(server => idSchema.parse(server)) ?? [])];
     provider = idSchema.optional().parse(flags.get('--provider'));
     if (!flags.has('--id')) throw new Error(usage);
     id = idSchema.parse(flags.get('--id'));
-  } else if (command !== 'init' && command !== 'configure' && command !== 'discover') {
+  } else if (command !== 'init' && command !== 'mcp' && command !== 'configure' && command !== 'discover') {
     if (rest.length !== 1) throw new Error(`Usage: flow ${command} <plan-id>`);
     id = idSchema.parse(rest[0]);
   }
@@ -179,6 +200,24 @@ export async function runCli(args: readonly string[], cwd: string, deps: CliDeps
     await store.write('config.json', config);
     return { initialized: true, defaultProvider: 'fake', checks: Object.keys(config.checks), mcpServers: [] };
   });
+  const ready = (config: Config, grants: readonly McpGrant[]) => assertServersReady(grants, server => config.mcp.servers?.[server]?.writeTools ?? []);
+  if (command === 'mcp') {
+    if (!await store.exists('config.json')) throw new Error('Flow is not initialized; run flow init first');
+    const config = await validateConfig(await store.read('config.json'), root);
+    return { servers: await Promise.all(config.mcp.enabledServers.map(async server => {
+      const { url, tokenEnv, readTools, writeTools } = config.mcp.servers![server]!;
+      try { await ready(config, [{ id: server, url, tokenEnv, tools: [...readTools, ...writeTools] }]); }
+      catch (error) { return { id: server, url, readTools, writeTools, ready: false, reason: error instanceof Error ? error.message : String(error) }; }
+      return { id: server, url, readTools, writeTools, ready: true, reason: null };
+    })) };
+  }
+  // Runs before a paid call, for the servers that unfinished tasks need.
+  const serversReady = (state: State, plan: Plan, config: Config) => ready(config, plan.tasks
+    .filter(task => state.tasks.find(item => item.id === task.id)?.status !== 'verified').flatMap(task => taskGrants(config, task)));
+  const external = (plan: Plan, config: Config) => {
+    const writes = externalWrites(plan, config);
+    return writes.length === 0 ? {} : { externalWrites: writes };
+  };
   if (command === 'discover') {
     // Writes only the disposable discovery cache, inside an initialized .flow.
     if (!await store.exists('config.json')) throw new Error('Flow is not initialized; run flow init first');
@@ -316,6 +355,7 @@ export async function runCli(args: readonly string[], cwd: string, deps: CliDeps
         throw new Error('Resume needs --provider to continue build tasks');
       }
       if (state.tasks.some(task => task.status !== 'verified')) await repository.assertIdentity(root);
+      await serversReady(state, plan, config);
       // Read before the state changes: only the task that is blocked now has a previous attempt.
       const stopped = resuming ? state.stop?.taskId ?? null : null;
       const previous = stopped === null ? undefined : await previousAttempt(state, stopped);
@@ -359,6 +399,7 @@ export async function runCli(args: readonly string[], cwd: string, deps: CliDeps
     const buildParallel = async (state: State, plan: Plan, config: Config) => {
       if (config.execution.maxParallel !== 2) throw new Error('Parallel build needs an approved maxParallel=2 configuration');
       if (state.tasks.some(task => task.status !== 'verified')) await repository.assertIdentity(root);
+      await serversReady(state, plan, config);
       let current = state;
       const adapter = provider === undefined ? undefined : metered(provider, config);
       let probed = false;
@@ -470,7 +511,7 @@ export async function runCli(args: readonly string[], cwd: string, deps: CliDeps
       const { config, plan, state } = await load();
       const approved = approve(state, plan, config, head, new Date().toISOString());
       await saveState(store, planId, approved);
-      return approved;
+      return { ...approved, ...external(plan, config) };
     }
     if (command === 'attest') {
       if (checkId === undefined) throw new Error('Missing check id');
@@ -516,11 +557,13 @@ export async function runCli(args: readonly string[], cwd: string, deps: CliDeps
       // Flow owns schemaVersion, id and baseCommit: they are overwritten below, before validation,
       // so a model can neither pick another plan id nor claim another base.
       const adapter = metered(chosen, config);
-      const context = await composePlanningContext(root, store, config, goal ?? '', planId, head, mode);
+      const mcpServers = plannerGrants(config, planningServers);
+      await ready(config, mcpServers);
+      const context = await composePlanningContext(root, store, config, goal ?? '', planId, head, mode, planningServers);
       const result = await executeValidated(adapter, {
         runId: planId, taskId: 'plan', role: 'planner', tier: config.routing.planner, cwd: root, prompt: context.prompt,
-        outputSchema: z.toJSONSchema(planSchema, { target: 'draft-7' }), access: 'read-only',
-        timeoutMs: config.execution.taskTimeoutMinutes * 60_000, allowedMcpServers: [],
+        outputSchema: planOutputSchema(config), access: 'read-only',
+        timeoutMs: config.execution.taskTimeoutMinutes * 60_000, mcpServers,
       }, planSchema, abort.signal);
       if (result.status !== 'ok') throw new Error(`Planner failed: ${result.status} (${result.errorCode ?? 'no error code'})`);
       const proposed = planSchema.parse(result.output);
@@ -533,7 +576,7 @@ export async function runCli(args: readonly string[], cwd: string, deps: CliDeps
       await store.write(`plans/${planId}.json`, plan);
       await saveState(store, planId, state);
       return {
-        plan, state, usage: result.usage,
+        plan, state, ...external(plan, config), usage: result.usage,
         context: { estimatedTokens: context.estimatedTokens, omitted: context.omitted, overBudget: context.overBudget },
       };
     }
@@ -549,7 +592,7 @@ export async function runCli(args: readonly string[], cwd: string, deps: CliDeps
     const result = await executeValidated(adapter, {
       runId: planId, taskId: 'plan', role: 'planner', tier: config.routing.planner,
       cwd: root, prompt: goal ?? '', outputSchema: z.toJSONSchema(planSchema, { target: 'draft-7' }),
-      access: 'read-only', timeoutMs: 1000, allowedMcpServers: [],
+      access: 'read-only', timeoutMs: 1000, mcpServers: [],
     }, planSchema, new AbortController().signal);
     if (result.status !== 'ok') throw new Error(`Fake provider failed: ${result.errorCode ?? result.status}`);
     const plan = await validatePlan(result.output, config, root);

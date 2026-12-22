@@ -90,6 +90,37 @@
         "balanced",
         "advanced"
       ]
+    },
+    "mcp": {
+      "maxItems": 8,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "server": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
+          },
+          "access": {
+            "type": "string",
+            "enum": [
+              "read",
+              "write"
+            ]
+          },
+          "purpose": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          }
+        },
+        "required": [
+          "server",
+          "access",
+          "purpose"
+        ],
+        "additionalProperties": false
+      }
     }
   },
   "required": [

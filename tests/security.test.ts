@@ -19,8 +19,8 @@ it('accepts nested source folders named hooks', async () => {
   const plan = samplePlan();
   await expect(validatePlan({ ...plan, tasks: [{ ...plan.tasks[0], owns: ['src/hooks/useThing.ts'] }] }, defaultConfig(), await tempRoot())).resolves.toBeTruthy();
 });
-it('refuses MCP servers instead of silently ignoring them', async () => {
-  await expect(validateConfig({ ...defaultConfig(), mcp: { enabledServers: ['docs'] } }, await tempRoot())).rejects.toThrow('not supported');
+it('refuses an enabled MCP server without a definition', async () => {
+  await expect(validateConfig({ ...defaultConfig(), mcp: { enabledServers: ['docs'] } }, await tempRoot())).rejects.toThrow('not defined');
 });
 it('validates new files using existing ancestors and rejects symlink/junction escapes', async () => {
   const root = await tempRoot();

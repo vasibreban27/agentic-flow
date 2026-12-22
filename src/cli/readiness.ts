@@ -1,14 +1,15 @@
 import path from 'node:path';
-import { claudeConfiguration, claudeVersion } from '../adapters/claude/index.js';
-import { codexConfiguration, codexVersion } from '../adapters/codex/index.js';
+import { claudeConfiguration } from '../adapters/claude/index.js';
+import { codexConfiguration } from '../adapters/codex/index.js';
+import { testedVersions } from '../adapters/versions.js';
 import { configurationExists, projectHasConfiguration } from '../adapters/shared.js';
 import type { ProviderAdapter } from '../core/contracts/adapter.js';
 import type { Config } from '../core/contracts/schemas.js';
 import { containsPath } from '../core/policy/paths.js';
 
 const known = {
-  claude: { ...claudeConfiguration, version: claudeVersion },
-  codex: { ...codexConfiguration, version: codexVersion },
+  claude: { ...claudeConfiguration, version: testedVersions.claude },
+  codex: { ...codexConfiguration, version: testedVersions.codex },
 };
 
 // Checks whose executable the agents cannot start themselves. Flow still runs them after each task.
@@ -38,9 +39,10 @@ export async function providerReadiness(
     if (await projectHasConfiguration(root, project)) reasons.push(`The project contains ${project.join(' or ')}, which Flow does not support`);
     let ready = false;
     try {
-      const capabilities = await adapterFor(id).probe();
+      const adapter = adapterFor(id);
+      const capabilities = await adapter.probe();
       ready = capabilities.structuredOutput && capabilities.readOnlyMode && capabilities.workspaceSandbox;
-      if (!ready && reasons.length === 0) reasons.push(`The native check failed: Flow needs exactly version ${version} and a working sandbox`);
+      if (!ready && reasons.length === 0) reasons.push(adapter.problem?.() ?? `The native check failed: Flow needs version ${version} or later and a working sandbox`);
     } catch (error) { reasons.push(error instanceof Error ? error.message : String(error)); }
     found.push({ id, ready: ready && reasons.length === 0, reasons });
   }

@@ -15,7 +15,7 @@ export class FakeAdapter implements ProviderAdapter {
   async execute(request: AgentRequest, signal: AbortSignal): Promise<AgentExecutionResult> {
     const base = { usage: { ...unknownUsage }, durationMs: 0 };
     if (signal.aborted) return { ...base, status: 'cancelled', output: null };
-    if (request.access !== 'read-only' || request.allowedMcpServers.length > 0) {
+    if (request.access !== 'read-only' || request.mcpServers.length > 0) {
       return { ...base, status: 'blocked', output: null, errorCode: 'UNSUPPORTED_CAPABILITY' };
     }
     if (this.index >= this.outputs.length) {

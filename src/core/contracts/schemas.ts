@@ -64,6 +64,25 @@ export const codexSettingsSchema = z.strictObject({ ...providerShape, reviewedHo
 export type ProviderSettings = z.infer<typeof providerSettingsSchema>;
 export type CodexSettings = z.infer<typeof codexSettingsSchema>;
 
+// Remote servers only: Flow never starts a local one, because providers run those outside their sandbox.
+const loopback = /^(?:127\.0\.0\.1|localhost|\[::1\])$/;
+const mcpUrlSchema = z.string().min(1).max(1024).refine(value => {
+  if (!URL.canParse(value)) return false;
+  const url = new URL(value);
+  return (url.protocol === 'https:' || (url.protocol === 'http:' && loopback.test(url.hostname)))
+    && url.username === '' && url.password === '' && url.hash === ''
+    && ![...url.searchParams.keys()].some(name => /token|key|secret|password|auth/i.test(name));
+}, 'must be an https address (http only on this computer) without credentials');
+const tokenEnvSchema = z.string().regex(/^[A-Z][A-Z0-9_]{2,127}$/)
+  .refine(name => !/^(?:PATH|HOME|LANG|LC_.*|TEMP|TMP|TMPDIR|SYSTEMROOT|WINDIR|ENV|BASH_ENV|PYTHONPATH|(?:NODE|LD|DYLD|CLAUDE|ANTHROPIC|CODEX|OPENAI|DISABLE)_.*)$/.test(name), 'is a reserved variable name');
+const mcpToolsSchema = z.array(z.string().regex(/^[A-Za-z0-9_-]{1,128}$/)).max(64);
+export const mcpServerSchema = z.strictObject({
+  url: mcpUrlSchema, purpose: z.string().min(1).max(512),
+  // The name of an environment variable; the token itself is never stored.
+  tokenEnv: tokenEnvSchema.nullable(),
+  readTools: mcpToolsSchema, writeTools: mcpToolsSchema,
+});
+
 export const configSchema = z.strictObject({
   schemaVersion: z.literal(2),
   defaultProvider: idSchema,
@@ -82,7 +101,7 @@ export const configSchema = z.strictObject({
     readablePaths: z.array(absolutePathSchema).max(16).optional(),
   }),
   checks: z.record(idSchema, checkSchema),
-  mcp: z.strictObject({ enabledServers: ids }),
+  mcp: z.strictObject({ enabledServers: ids, servers: z.record(idSchema, mcpServerSchema).optional() }),
   branches: z.strictObject({ protected: z.array(branchNameSchema).min(1).max(32) }),
   providers: z.strictObject({ claude: providerSettingsSchema.optional(), codex: codexSettingsSchema.optional() }).optional(),
 });
@@ -108,6 +127,8 @@ export const taskSchema = z.strictObject({
   owns: paths.min(1), readFirst: paths,
   acceptanceCriteria: z.array(text).min(1).max(64), checks: ids,
   risk: z.enum(['normal', 'sensitive']), tier: tierSchema,
+  // External servers this task may use, and whether it may change anything there.
+  mcp: z.array(z.strictObject({ server: idSchema, access: z.enum(['read', 'write']), purpose: z.string().min(1).max(512) })).max(8).optional(),
 });
 export const planSchema = z.strictObject({
   schemaVersion: z.literal(2), id: idSchema, goal: text, baseCommit: commitSchema,

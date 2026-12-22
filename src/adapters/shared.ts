@@ -1,8 +1,9 @@
 import path from 'node:path';
 import { lstat, readFile, realpath, stat } from 'node:fs/promises';
-import type { AgentExecutionResult, AgentRequest, ProviderCapabilities } from '../core/contracts/adapter.js';
+import type { AgentExecutionResult, AgentRequest, McpGrant, ProviderCapabilities } from '../core/contracts/adapter.js';
 import { unknownUsage } from '../core/contracts/schemas.js';
 import type { ProcessRequest, ProcessResult } from '../infrastructure/process/runner.js';
+import { compareVersions, readVersion, testedVersions } from './versions.js';
 
 export type ProcessRunner = (request: ProcessRequest) => Promise<ProcessResult>;
 export const unavailable: ProviderCapabilities = {
@@ -19,6 +20,10 @@ export interface RuntimeOptions {
   readablePaths?: readonly string[];
   // Workspace-relative dependency links that Flow created in a linked worktree.
   worktreeLinks?: readonly string[];
+  // Reads one named credential at call time, e.g. from Flow's own environment.
+  secret?: (name: string) => string | undefined;
+  // Decides about a CLI version newer than the tested one; null accepts it, text is the reason not to.
+  vet?: (version: string, signal?: AbortSignal) => Promise<string | null>;
 }
 // Metadata only: configuration can itself contain credentials. Do not parse it.
 export async function configurationExists(file: string): Promise<boolean> {
@@ -136,11 +141,29 @@ export function interrupted(signal: AbortSignal, deadline: AbortSignal, result?:
   if (signal.aborted) return { ...failure('PROCESS_FAILED', result?.durationMs ?? 0), status: 'cancelled' };
   return result ?? failure('PROCESS_FAILED', 0, 'blocked');
 }
+// The caller validated the configuration; this repeats what the native arguments rely on.
+function supportedGrant(grant: McpGrant, options: RuntimeOptions): boolean {
+  const token = grant.tokenEnv === null ? null : options.secret?.(grant.tokenEnv);
+  return /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(grant.id) && !grant.id.includes('__') && URL.canParse(grant.url)
+    && grant.tools.length > 0 && grant.tools.every(tool => /^[A-Za-z0-9_-]{1,128}$/.test(tool))
+    && (token === null || (typeof token === 'string' && /^[\x21-\x7e]{1,8192}$/.test(token)));
+}
+// Null when this version may run, otherwise the reason for a person.
+export async function versionProblem(provider: 'claude' | 'codex', output: string, options: RuntimeOptions, signal?: AbortSignal): Promise<string | null> {
+  const tested = testedVersions[provider];
+  const found = readVersion(provider, output);
+  if (found === null) return `The version was not recognized; Flow needs ${tested} or later`;
+  const difference = compareVersions(found, tested);
+  if (difference < 0) return `Version ${found} is too old; Flow needs ${tested} or later`;
+  if (difference === 0) return null;
+  const reason = options.vet === undefined ? 'no compatibility check is available' : await options.vet(found, signal);
+  return reason === null ? null : `Version ${found} did not pass the compatibility check (${reason}); use ${tested}`;
+}
 export function requestSupported(request: AgentRequest, options: RuntimeOptions): boolean {
   try {
     return path.isAbsolute(request.cwd) && Number.isSafeInteger(request.timeoutMs) && request.timeoutMs > 0
       && !inside(request.cwd, options.configDirectory) && !inside(options.configDirectory, request.cwd)
-      && request.timeoutMs <= 86400000 && request.allowedMcpServers.length === 0
+      && request.timeoutMs <= 86400000 && request.mcpServers.every(grant => supportedGrant(grant, options))
       && (request.access === 'read-only' || (request.access === 'workspace-write' && request.role === 'developer'))
       && typeof options.models[request.tier] === 'string' && options.models[request.tier].length > 0
       && options.models[request.tier].length <= 256

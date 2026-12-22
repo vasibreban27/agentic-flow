@@ -8,6 +8,8 @@ The CLI is the composition root. It supplies a fake adapter and local storage;
 core contracts never import an adapter or CLI. The fake adapter implements the
 provider-neutral interface and returns scripted, untrusted output with unknown
 usage. Validation remains at the caller boundary. It refuses write/MCP requests.
+Real adapters receive MCP servers as `McpGrant` values from `src/core/policy/mcp.ts`, which
+alone decides which tools a call gets (ADR 0009).
 Real provider IDs, model names, event parsers and capability enforcement belong
 to M2 adapters, not core. Both real adapters exist as library modules; the CLI
 constructs them only from `providers` in the approved config (see slice 6). `executeValidated` checks the neutral envelope and

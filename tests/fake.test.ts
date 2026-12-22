@@ -6,7 +6,7 @@ import { defaultConfig, samplePlan, tempRoot } from './helpers.js';
 
 const request: AgentRequest = {
   runId: 'run', taskId: 'plan', role: 'planner', tier: 'balanced', cwd: '.',
-  prompt: 'Demonstrate a plan', outputSchema: {}, access: 'read-only', timeoutMs: 1000, allowedMcpServers: [],
+  prompt: 'Demonstrate a plan', outputSchema: {}, access: 'read-only', timeoutMs: 1000, mcpServers: [],
 };
 it('returns scripted independent values, null usage and deterministic exhaustion', async () => {
   const adapter = new FakeAdapter([samplePlan()]);
@@ -27,6 +27,6 @@ it('refuses writes/MCP and honors pre-cancellation without consuming a script', 
   controller.abort();
   expect(await adapter.execute(request, controller.signal)).toHaveProperty('status', 'cancelled');
   expect(await adapter.execute({ ...request, access: 'workspace-write' }, new AbortController().signal)).toHaveProperty('status', 'blocked');
-  expect(await adapter.execute({ ...request, allowedMcpServers: ['server'] }, new AbortController().signal)).toHaveProperty('status', 'blocked');
+  expect(await adapter.execute({ ...request, mcpServers: [{ id: 'server', url: 'https://example.invalid/mcp', tokenEnv: null, tools: ['read'] }] }, new AbortController().signal)).toHaveProperty('status', 'blocked');
   expect(await adapter.execute(request, new AbortController().signal)).toHaveProperty('status', 'ok');
 });

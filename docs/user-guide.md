@@ -1,7 +1,7 @@
 # Using Flow on your own project
 
-Real providers run only on Linux/WSL2 with the pinned versions in
-[provider compatibility](provider-compatibility.md). Work in a clone inside the
+Real providers run only on Linux/WSL2, from the versions in
+[provider compatibility](provider-compatibility.md) on. Work in a clone inside the
 Linux home directory, on a feature branch with a clean tree.
 
 ## Install
@@ -25,6 +25,15 @@ mkdir -p -m 700 ~/.config/flow-claude ~/.config/flow-codex
 CLAUDE_CONFIG_DIR=~/.config/flow-claude claude     # sign in, then exit
 CODEX_HOME=~/.config/flow-codex codex login
 ```
+
+### Updating a provider CLI
+
+Update Claude Code or Codex as usual, then run `flow doctor` in a configured project. The
+first time it sees a newer version, Flow tests that version's sandbox on your computer for
+some seconds, without a model call. If a limit does not hold, `doctor` names it and Flow
+refuses that version; go back to the previous one. Versions older than the tested ones are
+always refused. If you installed Codex with npm, `node` must be in the same directory as
+`codex` or in `/usr/bin`.
 
 ## Set up once per project
 
@@ -117,11 +126,52 @@ flow review --provider claude --base main    # commits on this branch since main
 Review works on code you wrote yourself and changes nothing. New files appear only
 after `git add`. `blocking` is true when a finding is high or critical.
 
+## External applications (MCP)
+
+Agents can use remote MCP servers. Flow never starts a local server, because it would run
+outside the sandbox with all your rights.
+
+**1. Look at the server's tools.** This calls none of them:
+
+```sh
+export TRACKER_TOKEN=...    # in your shell only, not in the project
+flow mcp https://tracker.example.com/mcp --token-env TRACKER_TOKEN
+```
+
+Create the token in that application, with the fewest rights that are enough. Servers that
+offer only a browser sign-in do not work. `readOnly: null` means that the server does not
+say whether a tool changes data; read its description.
+
+**2. Allow the tools you need**, by exact name:
+
+```sh
+flow configure mcp tracker --url https://tracker.example.com/mcp --purpose "Project issues" \
+  --token-env TRACKER_TOKEN --read get_issue,search_issues --write add_comment
+flow mcp    # checks every enabled server
+```
+
+**3. Plan with it.** `--mcp` lets the planner read from the server. The planner also decides
+which tasks need it later:
+
+```sh
+flow plan "Fix the bug in issue 12 and comment on the issue" --id issue-12 --mcp tracker
+```
+
+Look at `mcp` in each task of the plan and at `externalWrites` in the output before you
+approve. A task with `write` access uses its write tools without asking again, and **Flow
+cannot undo what they change**. A second attempt can repeat it, so check the application
+before `flow resume`.
+
+The token must be set in every shell where you run `plan`, `build` or `resume`; otherwise
+Flow stops before the paid call. What a server returns goes to the model provider, and it
+can contain text that tries to mislead the agent. Use servers you trust, and allow write
+tools only when a task needs them. `debug` and `refactor` can read but never write.
+
 ## When it stops
 
 | `stop.reason` | What to do |
 | --- | --- |
-| `blocked` | Read `detail`. Then `flow resume <id>`. After a failure other than a check, clean the tree first |
+| `blocked` | Read `detail`; for `UNSUPPORTED_CAPABILITY`, run `flow doctor`. Then `flow resume <id>`. After a failure other than a check, clean the tree first |
 | `limit` | Verified commits are kept. Make a new plan for the remaining work |
 | `scope` | The agent or a check touched a file outside the plan. Inspect it, then re-plan |
 | `decision` | After a review: `flow fix <id>`. Otherwise decide, then re-plan |

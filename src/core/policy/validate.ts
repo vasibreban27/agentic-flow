@@ -1,15 +1,14 @@
 import { realpath } from 'node:fs/promises';
 import { assertNotVersionOne, configSchema, planSchema } from '../contracts/schemas.js';
 import type { Config, Plan } from '../contracts/schemas.js';
+import { assertTaskMcp, validateMcp } from './mcp.js';
 import { scopesOverlap } from './scopes.js';
 import { assertUnprotected, confinedPath, containsPath, relativePath } from './paths.js';
 
 export async function validateConfig(input: unknown, root: string): Promise<Config> {
   assertNotVersionOne(input, 'config');
   const config = configSchema.parse(input);
-  if (config.mcp.enabledServers.length > 0) {
-    throw new Error('MCP servers are not supported yet: no adapter can isolate them (ADR 0005); keep mcp.enabledServers empty');
-  }
+  validateMcp(config);
   const links = config.execution.worktreeLinks ?? [];
   for (const [index, link] of links.entries()) {
     relativePath(link);
@@ -102,6 +101,7 @@ export async function validatePlan(input: unknown, config: Config, root: string)
     if (scopesOverlap(task.owns, config.execution.worktreeLinks ?? [])) {
       throw new Error(`Task ${task.id} owns a linked dependency directory`);
     }
+    assertTaskMcp(config, task);
     const fail = (rule: string): never => { throw new Error(`Task ${task.id} (${task.kind}): ${rule}`); };
     if (!kindRoles[task.kind].includes(task.role)) {
       fail(`role ${task.role} is not allowed; expected ${kindRoles[task.kind].join(' or ')}`);

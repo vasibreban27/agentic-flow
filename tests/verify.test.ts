@@ -195,7 +195,7 @@ describe('runVerify with real Git', { timeout: 240_000 }, () => {
     expect(result.review).toEqual({ findings: { low: 2, medium: 1, high: 0, critical: 0 }, report: '.flow/reports/demo-review.json' });
     expect(requests).toHaveLength(1);
     expect(requests[0]).toMatchObject({
-      runId: 'demo', taskId: 'review', role: 'reviewer', tier: 'balanced', access: 'read-only', allowedMcpServers: [],
+      runId: 'demo', taskId: 'review', role: 'reviewer', tier: 'balanced', access: 'read-only', mcpServers: [],
     });
     expect(requests[0]?.outputSchema).toHaveProperty('properties.findings');
     expect(requests[0]?.prompt).toContain('REVIEW truncated=false');

@@ -23,7 +23,7 @@ export async function callReviewer(
   const result = await executeValidated(adapter, {
     runId: id, taskId: 'review', role: 'reviewer', tier: config.routing.reviewer, cwd: root, prompt,
     outputSchema: z.toJSONSchema(reviewReportSchema, { target: 'draft-7' }) as Record<string, unknown>, access: 'read-only',
-    timeoutMs: config.execution.taskTimeoutMinutes * 60_000, allowedMcpServers: [],
+    timeoutMs: config.execution.taskTimeoutMinutes * 60_000, mcpServers: [],
   }, reviewReportSchema, signal);
   if (result.status !== 'ok') return { error: `Reviewer call ${result.status}${result.errorCode ? ` (${result.errorCode})` : ''}` };
   const report = reviewReportSchema.parse(result.output);

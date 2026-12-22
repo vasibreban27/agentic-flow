@@ -59,7 +59,7 @@ describe('flow plan with a real or injected provider', { timeout: 120_000 }, () 
     const request = requests[0]!;
     expect(request).toMatchObject({
       runId: 'demo', taskId: 'plan', role: 'planner', tier: 'advanced', access: 'read-only',
-      allowedMcpServers: [], timeoutMs: 15 * 60_000,
+      mcpServers: [], timeoutMs: 15 * 60_000,
     });
     expect(await realpath(request.cwd)).toBe(await realpath(root));
     expect(request.outputSchema).toHaveProperty('properties.tasks');
