@@ -4,6 +4,7 @@ import type { Config } from '../core/contracts/schemas.js';
 
 const configureUsage = `Usage: flow configure provider <claude|codex> --executable <path> --config-directory <path> --model <name> [--home <path>]
        flow configure check <check-id> [--timeout <seconds>] -- <executable> [argument...]
+       flow configure mcp <server-id> --url <https-url> --purpose <text> [--token-env <NAME>] [--read <tool,tool>] [--write <tool,tool>]
        flow configure readable <absolute-directory>
        flow configure default <fake|claude|codex>`;
 
@@ -30,7 +31,7 @@ export function parseConfigure(args: readonly string[]): { target: string; apply
   }
   const separator = kind === 'check' ? rest.indexOf('--') : -1;
   const flags = separator === -1 ? rest : rest.slice(0, separator);
-  const allowed = kind === 'check' ? ['--timeout'] : ['--executable', '--config-directory', '--model', '--home'];
+  const allowed = kind === 'check' ? ['--timeout'] : kind === 'mcp' ? ['--url', '--purpose', '--token-env', '--read', '--write'] : ['--executable', '--config-directory', '--model', '--home'];
   const values = new Map<string, string>();
   for (let index = 0; index < flags.length; index += 2) {
     const flag = flags[index]!;
@@ -50,6 +51,17 @@ export function parseConfigure(args: readonly string[]): { target: string; apply
     return { target: `providers.${name}`, apply(config) {
       if (config.providers?.[name] !== undefined) throw new Error(`providers.${name} already exists; edit .flow/config.json to change it`);
       return { ...config, providers: { ...config.providers, [name]: settings } };
+    } };
+  }
+  if (kind === 'mcp') {
+    const [url, purpose] = [values.get('--url'), values.get('--purpose')];
+    if (url === undefined || purpose === undefined) throw usage();
+    const id = idSchema.parse(name);
+    const tools = (flag: string) => values.get(flag)?.split(',') ?? [];
+    const server = { url, purpose, tokenEnv: values.get('--token-env') ?? null, readTools: tools('--read'), writeTools: tools('--write') };
+    return { target: `mcp.servers.${id}`, apply(config) {
+      if (Object.hasOwn(config.mcp.servers ?? {}, id)) throw new Error(`mcp.servers.${id} already exists; edit .flow/config.json to change it`);
+      return { ...config, mcp: { enabledServers: [...new Set([...config.mcp.enabledServers, id])], servers: { ...config.mcp.servers, [id]: server } } };
     } };
   }
   if (kind === 'check') {

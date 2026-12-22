@@ -1,4 +1,10 @@
-# M2 provider compatibility
+# Provider compatibility
+
+Minimum versions: Claude Code 2.1.332 and Codex CLI 0.172.0. Newer ones run after a local check
+([ADR 0008](decisions/0008-newer-cli-versions.md)); see the last section. The sections in between
+describe earlier checkpoints, when only the minimum versions and no MCP servers were accepted.
+
+## M2 checkpoint
 
 Recorded 2026-12-04. M2 uses no live model calls and adds no dependencies. The M0
 16-call evidence is unchanged; it does not cover the new adapter invocation in full.
@@ -196,3 +202,22 @@ in plan order and completed final verification. Full sanitized evidence and
 procedure are in `docs/m4-native-smoke.md`. No credentials or provider settings
 were read or modified, no dependency was installed, and native Windows behavior
 is unverified.
+
+## Newer versions and remote MCP: 2026-12-22
+
+The compatibility check ran in WSL2 with the real CLIs, a local stand-in for the model API
+and a local MCP server. No model was called.
+
+| CLI | Developer and reader limits | MCP: allowed tool runs, other tool does not, token hidden |
+| --- | --- | --- |
+| Claude Code 2.1.332 | passed | passed |
+| Claude Code 2.1.356 | passed | passed |
+| Codex CLI 0.172.0 | passed | passed |
+| Codex CLI 0.179.0 | passed | passed |
+
+As a control, five limits were weakened one at a time in temporary copies: Codex network,
+reader access and tool list, and the Claude sandbox and tool list. The check refused each one
+with the matching reason.
+
+Not verified: a live model call with the newer versions, a real remote MCP server, and MCP
+servers with very many tools.

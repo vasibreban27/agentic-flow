@@ -122,7 +122,7 @@ describe('runBuild with real Git', { timeout: 180_000 }, () => {
     expect(requests.map(request => request.taskId)).toEqual(['T1', 'T2']);
     expect(requests[0]).toMatchObject({
       runId: 'demo', role: 'developer', tier: 'balanced', cwd: h.root, access: 'workspace-write',
-      timeoutMs: 15 * 60_000, allowedMcpServers: [],
+      timeoutMs: 15 * 60_000, mcpServers: [],
     });
     // The prompt comes from the compose port, with the state current at dispatch time.
     expect(requests.map(request => request.prompt)).toEqual(['COMPOSED T1 at seq 3', 'COMPOSED T2 at seq 6']);

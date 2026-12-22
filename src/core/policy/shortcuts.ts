@@ -38,6 +38,7 @@ export function assertShortcutPlan(mode: Exclude<PlanMode, 'plan'>, plan: Plan, 
     throw new Error(`A ${mode} plan has at most ${maxTasks} task(s), found ${plan.tasks.length}; use flow plan for larger work`);
   }
   for (const task of plan.tasks) {
+    if ((task.mcp ?? []).some(use => use.access === 'write')) throw new Error(`Task ${task.id}: a ${mode} plan cannot write to external servers; use flow plan`);
     if (task.kind !== 'implement') throw new Error(`Task ${task.id}: a ${mode} plan has only implement tasks`);
     if (!task.checks.some(id => isProcessCheck(config, id))) throw new Error(`Task ${task.id}: a ${mode} plan needs a process check on every task`);
   }

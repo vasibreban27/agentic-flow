@@ -1,6 +1,7 @@
 # ADR 0005: MCP stays a documented blocked gate in M5
 
-Status: accepted 2026-12-21 for M5.
+Status: accepted 2026-12-21 for M5. Superseded for remote servers by
+[ADR 0009](0009-remote-mcp-servers.md); local servers stay blocked.
 
 ## Context
 

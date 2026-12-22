@@ -3,6 +3,7 @@ import type { ProviderAdapter } from '../contracts/adapter.js';
 import { executeValidated } from '../contracts/execute.js';
 import { taskReportSchema } from '../contracts/schemas.js';
 import type { Check, Config, Plan, State, StopReason, evidenceRecordSchema } from '../contracts/schemas.js';
+import { taskGrants } from '../policy/mcp.js';
 import { assertUnprotected } from '../policy/paths.js';
 
 type EvidenceRecord = z.infer<typeof evidenceRecordSchema>;
@@ -57,7 +58,7 @@ export async function executeTask(
     outputSchema: z.toJSONSchema(taskReportSchema, { target: 'draft-7' }) as Record<string, unknown>,
     access: 'workspace-write',
     timeoutMs: Math.max(1, Math.floor(Math.min(config.execution.taskTimeoutMinutes * 60_000, ports.remainingMs?.() ?? Infinity))),
-    allowedMcpServers: [],
+    mcpServers: taskGrants(config, task),
   }, taskReportSchema, ports.signal);
   if (result.status !== 'ok') {
     return stop('blocked', `Provider call ${result.status}${result.errorCode ? ` (${result.errorCode})` : ''}`);

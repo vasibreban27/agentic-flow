@@ -30,15 +30,16 @@ async function setup(provider: 'claude' | 'codex', fakeOptions: Parameters<typeo
     models: { economy: 'fixture-e', balanced: 'fixture-b', advanced: 'fixture-a' }, runner: fake.runner, ...options };
   const adapter = provider === 'claude' ? new ClaudeAdapter(runtime) : new CodexAdapter(runtime);
   const request: AgentRequest = { runId: 'run', taskId: 'T1', cwd: path.join(root, 'workspace'), role: 'planner', tier: 'advanced',
-    access: 'read-only', timeoutMs: 10000, allowedMcpServers: [], prompt: 'literal $(unsafe) €', outputSchema: z.toJSONSchema(payload) };
+    access: 'read-only', timeoutMs: 10000, mcpServers: [], prompt: 'literal $(unsafe) €', outputSchema: z.toJSONSchema(payload) };
   return { ...fake, root: request.cwd, adapter, request, runtime };
 }
+const grant = { id: 'tracker', url: 'https://example.invalid/mcp', tokenEnv: 'TRACKER_TOKEN', tools: ['get_issue'] };
 function modelCall(request: ProcessRequest) { return request.args.includes('-p') || request.args.includes('exec'); }
 
 describe.each(['claude', 'codex'] as const)('%s adapter', provider => {
   it('probes without launching a model, then returns locally validated output', async () => {
     const { adapter, calls, request } = await setup(provider);
-    expect(await adapter.probe()).toMatchObject({ structuredOutput: true, workspaceSandbox: true, mcpConfiguration: false });
+    expect(await adapter.probe()).toMatchObject({ structuredOutput: true, workspaceSandbox: true, mcpConfiguration: true });
     expect(calls.some(modelCall)).toBe(false);
     const result = await executeValidated(adapter, request, payload, new AbortController().signal);
     expect(executionResultSchema.parse(result)).toMatchObject({ status: 'ok', output: { message: 'fixture' } });
@@ -58,6 +59,48 @@ describe.each(['claude', 'codex'] as const)('%s adapter', provider => {
     expect(await adapter.probe()).toHaveProperty('structuredOutput', false);
     expect((await adapter.execute(request, new AbortController().signal)).status).toBe('blocked');
   });
+  it('asks for a check only for a newer version and explains every refusal', async () => {
+    const [name, newer, older] = provider === 'claude' ? ['Claude', '2.1.400 (Claude Code)', '2.1.9 (Claude Code)'] : ['Codex', 'codex-cli 0.200.0', 'codex-cli 0.99.0'];
+    const attempt = async (version: string | undefined, vet?: CodexOptions['vet']) => {
+      const h = await setup(provider, { override: async r => version !== undefined && r.args[0] === '--version' ? processResult(version) : undefined }, vet === undefined ? {} : { vet });
+      const result = await h.adapter.execute(h.request, new AbortController().signal);
+      return { status: result.status, problem: h.adapter.problem?.() ?? null, spent: h.calls.some(modelCall) };
+    };
+    const asked: string[] = [];
+    const vet = (answer: string | null) => async (version: string) => { asked.push(version); return answer; };
+    expect(await attempt(newer, vet(null)), name).toEqual({ status: 'ok', problem: null, spent: true });
+    expect(await attempt(newer, vet('a defect'))).toEqual({ status: 'blocked', problem: expect.stringContaining('a defect'), spent: false });
+    expect(asked).toHaveLength(2);
+    expect(await attempt(newer)).toMatchObject({ status: 'blocked', spent: false });
+    expect(await attempt(older, vet(null))).toEqual({ status: 'blocked', problem: expect.stringContaining('too old'), spent: false });
+    expect(await attempt(undefined, vet(null))).toMatchObject({ status: 'ok' });
+    expect(asked).toHaveLength(2);
+  });
+  it('passes only the granted MCP tools and keeps the token out of arguments', async () => {
+    let configured = '';
+    let file = '';
+    const { adapter, calls, request } = await setup(provider, { override: async r => {
+      if (provider !== 'claude' || !modelCall(r)) return;
+      file = r.args[r.args.indexOf('--mcp-config') + 1]!;
+      configured = await readFile(file, 'utf8');
+      return undefined;
+    } }, { secret: name => name === 'TRACKER_TOKEN' ? 'synthetic-token' : undefined });
+    expect((await adapter.execute({ ...request, mcpServers: [grant] }, new AbortController().signal)).status).toBe('ok');
+    const execution = calls.find(modelCall)!;
+    const args = execution.args.join(' ');
+    expect(args).not.toContain('synthetic-token');
+    if (provider === 'claude') {
+      expect(args).toContain('mcp__tracker__get_issue');
+      expect(JSON.parse(configured)).toEqual({ mcpServers: { tracker: { type: 'http', url: grant.url, headers: { Authorization: 'Bearer synthetic-token' } } } });
+      expect(JSON.stringify(execution.env)).not.toContain('synthetic-token');
+      await expect(access(file)).rejects.toThrow();
+    } else {
+      expect(args).toContain('mcp_servers={"tracker"={url="https://example.invalid/mcp",required=true,bearer_token_env_var="TRACKER_TOKEN",enabled_tools=["get_issue"]');
+      expect(args).toContain('shell_environment_policy.exclude=["TRACKER_TOKEN"]');
+      expect(execution.env).toMatchObject({ TRACKER_TOKEN: 'synthetic-token' });
+      expect(calls.filter(call => call !== execution).some(call => JSON.stringify(call.env).includes('synthetic-token'))).toBe(false);
+    }
+  });
   it('maps a missing executable and failed sandbox prerequisites', async () => {
     const missing = await setup(provider, { override: async r => r.args[0] === '--version' ? processResult('', { reason: 'spawn-error', exitCode: null }) : undefined });
     expect((await missing.adapter.execute(missing.request, new AbortController().signal)).errorCode).toBe('NOT_INSTALLED');
@@ -65,10 +108,10 @@ describe.each(['claude', 'codex'] as const)('%s adapter', provider => {
     expect(await unavailable.adapter.execute(unavailable.request, new AbortController().signal)).toMatchObject({ status: 'blocked', errorCode: 'UNSUPPORTED_CAPABILITY' });
     expect(unavailable.calls.some(modelCall)).toBe(false);
   });
-  it('rejects MCP, writable reviewer/planner access, invalid limits and missing model routing', async () => {
+  it('rejects unusable MCP grants, writable reviewer/planner access, invalid limits and missing model routing', async () => {
     const { adapter, calls, request, runtime } = await setup(provider);
     const cyclic: Record<string, unknown> = { type: 'object' }; cyclic.self = cyclic;
-    for (const change of [{ allowedMcpServers: ['server'] }, { access: 'workspace-write' as const }, { timeoutMs: 0 },
+    for (const change of [...[{ tools: [] }, { tools: ['a b'] }, { id: 'a__b' }, { tokenEnv: 'MISSING_TOKEN' }, { url: 'nowhere' }].map(change => ({ mcpServers: [{ ...grant, ...change }] })), { access: 'workspace-write' as const }, { timeoutMs: 0 },
       { tier: 'unknown' as AgentRequest['tier'] }, { prompt: 'x'.repeat(1048577) }, { outputSchema: {} },
       { outputSchema: cyclic }, { cwd: runtime.configDirectory }, { cwd: path.dirname(runtime.configDirectory) }]) {
       expect(await adapter.execute({ ...request, ...change }, new AbortController().signal)).toMatchObject({ status: 'blocked', errorCode: 'UNSUPPORTED_CAPABILITY' });

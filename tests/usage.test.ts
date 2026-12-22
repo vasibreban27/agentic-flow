@@ -14,7 +14,7 @@ import type { Reply } from './helpers.js';
 const usage = (over: Partial<Usage>): Usage => ({ ...unknownUsage, ...over });
 const request = (over: Partial<AgentRequest> = {}): AgentRequest => ({
   runId: 'demo', taskId: 'T1', role: 'developer', tier: 'balanced', cwd: '.', prompt: '', outputSchema: {},
-  access: 'workspace-write', timeoutMs: 1000, allowedMcpServers: [], ...over,
+  access: 'workspace-write', timeoutMs: 1000, mcpServers: [], ...over,
 });
 const signal = new AbortController().signal;
 const withCalls = (maxAgentCalls: number): Config => ({

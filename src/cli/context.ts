@@ -4,6 +4,7 @@ import {
 } from '../core/context/compose.js';
 import type { ComposedContext } from '../core/context/compose.js';
 import type { Config, Plan, PlanTask, State, TaskFailure } from '../core/contracts/schemas.js';
+import { describeGrants, offeredTools, plannerGrants, taskGrants } from '../core/policy/mcp.js';
 import { shortcuts } from '../core/policy/shortcuts.js';
 import type { PlanMode } from '../core/policy/shortcuts.js';
 import { loadRole, loadShared, loadSkill } from '../infrastructure/assets/load.js';
@@ -29,6 +30,7 @@ export async function composeBuildContext(root: string, store: JsonStore, plan: 
     }),
     dependencies: task.dependsOn.map(id => ({ id, title: titles.get(id) ?? id, commit: progress.get(id)?.commit ?? null })),
     profile, instructions: await readInstructions(root, profile), excerpts: await readExcerpts(root, task.readFirst),
+    external: describeGrants(config, taskGrants(config, task), task),
     ...(previous === undefined ? {} : { previous }),
     targetTokens: config.execution.targetContextTokens,
   });
@@ -46,7 +48,7 @@ const kindRules = [
 // The planning prompt: shared policy, planner role, plan skill and the goal, with the rules Flow
 // enforces spelled out, then discovery and project instructions as optional redacted material.
 export async function composePlanningContext(root: string, store: JsonStore, config: Config, goal: string,
-  planId: string, baseCommit: string, mode: PlanMode = 'plan'): Promise<ComposedContext> {
+  planId: string, baseCommit: string, mode: PlanMode = 'plan', mcp: readonly string[] = []): Promise<ComposedContext> {
   const shortcut = mode === 'plan' ? undefined : shortcuts[mode];
   const profile = await discover(root, store);
   // Shortcuts are proved by process checks, so manual ones are not offered; `flow plan` can use them.
@@ -54,7 +56,9 @@ export async function composePlanningContext(root: string, store: JsonStore, con
   const checks = offered.map(([id, check]) => ({
     id, evidence: check.evidence.type, ...(check.evidence.type === 'manual' ? { checklist: check.evidence.checklist } : {}),
   }));
+  const servers = offeredTools(config, shortcut === undefined);
   return composePlanContext({
+    external: describeGrants(config, plannerGrants(config, mcp)),
     shared: await loadShared(), role: await loadRole('planner'), skill: await loadSkill(mode), goal,
     constraints: {
       planId, baseCommit, schemaVersion: 2,
@@ -62,6 +66,8 @@ export async function composePlanningContext(root: string, store: JsonStore, con
       checks, protectedBranches: config.branches.protected,
       pathRules: 'repository-relative with forward slashes and no trailing slash; readFirst lists files; no protected paths (.git, .flow, .claude, .github, a root hooks folder, .env*, keys, AGENTS.md, CLAUDE.md); no two tasks own the same path',
       limits: { maxTasks: shortcut?.maxTasks ?? 256 },
+      ...(servers.length === 0 ? {} : { mcpServers: servers,
+        mcpRules: 'task.mcp lists the external servers a developer needs while implementing, with a purpose; use [] unless the goal cannot be met without one. Use access write only when the goal asks for a change there, in one task only.' }),
     },
     outputRules: shortcut === undefined ? planOutputRules : `${planOutputRules} ${shortcut.rules}`, profile, instructions: await readInstructions(root, profile),
     targetTokens: config.execution.targetContextTokens,

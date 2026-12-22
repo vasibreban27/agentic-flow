@@ -10,7 +10,7 @@ Source of scope: the M5 row in `docs/AGENTIC_FLOW_MVP.md` and section 13.
 | Dependency links and ignored check output in parallel worktrees | implemented |
 | Nested `hooks/` source folders | implemented |
 | `flow debug`, `flow refactor`, `flow review` | implemented |
-| MCP configuration | blocked gate, [ADR 0005](decisions/0005-mcp-blocked-gate.md) |
+| MCP configuration | remote servers, [ADR 0009](decisions/0009-remote-mcp-servers.md); local ones blocked, [ADR 0005](decisions/0005-mcp-blocked-gate.md) |
 | CLI guide | [user-guide.md](user-guide.md) |
 | Live cross-provider smoke | see [M5 pilot](m5-pilot.md) |
 
@@ -78,4 +78,8 @@ Requested by the user on 2026-12-21:
 - Agents read only the project, system files and named directories
   ([ADR 0007](decisions/0007-confined-agent-reads.md)).
 
-Still open: MCP (ADR 0005) and native Windows provider execution.
+- Newer provider CLIs are accepted after a local check, and agents can use remote MCP servers.
+  The user asked for both on 2026-12-22 ([ADR 0008](decisions/0008-newer-cli-versions.md),
+  [ADR 0009](decisions/0009-remote-mcp-servers.md)).
+
+Still open: a live run with a real MCP server, local MCP servers and native Windows provider execution.

@@ -30,8 +30,9 @@ What you get compared with calling an agent directly:
 
 ## Quick start
 
-You need Linux or WSL2, Node.js 22.13+, Git, and at least one provider CLI in the
-tested version: Claude Code 2.1.332 or Codex CLI 0.172.0. Other versions are refused.
+You need Linux or WSL2, Node.js 22.13+, Git, and at least one provider CLI: Claude Code
+2.1.332 or later, or Codex CLI 0.172.0 or later. Flow [checks a newer version](docs/decisions/0008-newer-cli-versions.md)
+locally, without a model call, before it uses it.
 
 **1. Install Flow** from a clone of this repository. The package is not published.
 
@@ -78,7 +79,8 @@ The [user guide](docs/user-guide.md) covers recovery, limits and parallel tasks.
 | Command | What it does | Calls a model |
 | --- | --- | --- |
 | `flow init` | Creates `.flow/` with a default configuration | no |
-| `flow configure` | Adds a provider, a check or a directory agents may read, or sets the default provider | no |
+| `flow configure` | Adds a provider, a check, an MCP server or a directory agents may read, or sets the default provider | no |
+| `flow mcp` | Lists the tools of a remote MCP server, or checks the configured ones | no |
 | `flow doctor` | Explains what blocks each configured provider | no |
 | `flow plan` | Turns a goal into a plan of small tasks | yes |
 | `flow debug` | Plans one bug fix with a regression test | yes |
@@ -130,6 +132,22 @@ A skill describes how to do one kind of work. Each is a `SKILL.md` file in
 
 You can also follow a skill by hand; each file ends with a note on safe manual use.
 
+## External applications
+
+An agent can use a remote MCP server, for example an issue tracker or a documentation
+site. You name the server and each tool it may use, and tools that change something are
+listed separately. An agent reaches a server only when its approved task asks for it.
+
+```sh
+export TRACKER_TOKEN=...    # Flow stores only this name, never the token
+flow mcp https://tracker.example.com/mcp --token-env TRACKER_TOKEN
+flow configure mcp tracker --url https://tracker.example.com/mcp --purpose "Project issues" \
+  --token-env TRACKER_TOKEN --read get_issue,search_issues
+flow plan "Fix the bug in issue 12" --id issue-12 --mcp tracker
+```
+
+The [user guide](docs/user-guide.md#external-applications-mcp) explains writing and the risks.
+
 ## Files in your project
 
 Flow keeps everything in `.flow/`, which ignores itself in Git:
@@ -145,7 +163,8 @@ Flow keeps everything in `.flow/`, which ignores itself in Git:
 ## Limits
 
 - Providers run only on Linux and WSL2. Flow itself is also tested on Windows.
-- MCP servers are not supported ([why](docs/decisions/0005-mcp-blocked-gate.md)).
+- Only remote MCP servers are supported, with a token or no sign-in
+  ([why](docs/decisions/0009-remote-mcp-servers.md)). Flow cannot undo what a write tool changed.
 - Live testing covers small tasks in small repositories. See the [pilot](docs/m5-pilot.md)
   and [provider compatibility](docs/provider-compatibility.md).
 - Checks are your project's own code. Flow runs them without a shell, with a timeout and

@@ -293,7 +293,7 @@ describe('M3 slice 6: providers, verify and review through runCli', { timeout: 1
     ]);
     expect(await runCli(['status', 'demo'], root)).toHaveProperty('status', 'complete');
     const reviewRequest = requests.find(request => request.role === 'reviewer')!;
-    expect(reviewRequest).toMatchObject({ taskId: 'review', access: 'read-only', tier: 'balanced', allowedMcpServers: [] });
+    expect(reviewRequest).toMatchObject({ taskId: 'review', access: 'read-only', tier: 'balanced', mcpServers: [] });
     expect(reviewRequest.prompt).toContain('+++ b/src/added.ts');
     expect(reviewRequest.prompt).toContain('# Plan summary');
     expect(reviewRequest.prompt).toContain('"check":"unit"');
