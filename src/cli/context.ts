@@ -83,11 +83,12 @@ export async function composeDiffReviewerContext(root: string, store: JsonStore,
 
 // The review prompt for the whole plan diff (already capped by the caller).
 export async function composeReviewerContext(root: string, store: JsonStore, plan: Plan, config: Config,
-  state: State, diff: string, diffTruncated: boolean): Promise<ComposedContext> {
+  state: State, diff: string, diffTruncated: boolean, corrected?: TaskFailure): Promise<ComposedContext> {
   const profile = await discover(root, store);
   return composeReviewContext({
     shared: await loadShared(), role: await loadRole('reviewer'), skill: await loadSkill('review'),
     plan, evidence: state.evidence, diff, diffTruncated, outputRules: reviewOutputRules,
+    ...(corrected === undefined ? {} : { corrected }),
     profile, instructions: await readInstructions(root, profile), targetTokens: config.execution.targetContextTokens,
   });
 }

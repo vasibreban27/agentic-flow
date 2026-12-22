@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { AgentExecutionResult, AgentRequest, ProviderAdapter } from '../../core/contracts/adapter.js';
 import { runProcess } from '../../infrastructure/process/runner.js';
-import { assertRuntime, configurationExists, failure, interrupted, projectHasConfiguration, ReadinessFailure, requireReadyProcess, requestSupported, unavailable } from '../shared.js';
+import { assertRuntime, configurationExists, failure, interrupted, projectHasConfiguration, readableOutside, ReadinessFailure, requireReadyProcess, requestSupported, unavailable } from '../shared.js';
 import type { RuntimeOptions } from '../shared.js';
 import { parseCodex } from './parser.js';
 import { inspectHooks } from './readiness.js';
@@ -11,10 +11,25 @@ import { inspectHooks } from './readiness.js';
 export const codexVersion = '0.172.0';
 export const codexConfiguration = { account: 'config.toml', project: ['.codex/config.toml'] };
 export interface CodexOptions extends RuntimeOptions { reviewedHookHashes?: readonly string[] }
-export function codexArguments(request: AgentRequest, options: CodexOptions, schemaFile: string): string[] {
+// Replaces the native `--sandbox` modes, which let the agent read every file the user can read,
+// including the account directory. Passing `--sandbox` as well would silently disable the profile.
+export function codexProfile(access: AgentRequest['access'], configDirectory: string, readable: readonly string[]): string[] {
+  const rules = [[':minimal', 'read'], ...readable.map(file => [file, 'read']), [configDirectory, 'deny']]
+    .map(([file, mode]) => `${JSON.stringify(file)}="${mode}"`);
+  const workspace = `":workspace_roots"={"."="${access === 'read-only' ? 'read' : 'write'}"}`;
+  return ['-c', `permissions.flow={filesystem={${[...rules, workspace].join(',')}},network={enabled=false}}`];
+}
+// Sandboxed commands start through the Codex binary itself, so its own package must stay readable.
+async function installation(executable: string): Promise<string> {
+  const real = await realpath(executable);
+  const marker = `${path.sep}node_modules${path.sep}`;
+  const at = real.lastIndexOf(marker);
+  return at === -1 ? real : real.slice(0, at + marker.length - 1);
+}
+export function codexArguments(request: AgentRequest, options: CodexOptions, schemaFile: string, readable: readonly string[] = []): string[] {
   return ['--no-daemon', '-a', 'never', 'exec', '--ephemeral', '--json', '--color', 'never',
-    '--sandbox', request.access, '-c', 'mcp_servers={}', '-c', 'web_search="disabled"',
-    '-c', 'features.multi_agent=false', '-c', 'sandbox_workspace_write.network_access=false',
+    '-c', 'default_permissions="flow"', ...codexProfile(request.access, options.configDirectory, readable), '-c', 'mcp_servers={}', '-c', 'web_search="disabled"',
+    '-c', 'features.multi_agent=false',
     ...((options.reviewedHookHashes?.length ?? 0) > 0 ? ['-c', 'features.hooks=true'] : []),
     '--model', options.models[request.tier], '--output-schema', schemaFile, '-'];
 }
@@ -31,15 +46,16 @@ export class CodexAdapter implements ProviderAdapter {
         PATH: `${path.dirname(this.options.executable)}:/usr/bin:/bin`, LANG: 'C.UTF-8' },
       ...(signal ? { signal } : {}) };
   }
-  private async ready(cwd: string, access: AgentRequest['access'], signal?: AbortSignal, checkProject = true) {
+  private async ready(cwd: string, access: AgentRequest['access'], configDirectory: string, readable: readonly string[], signal?: AbortSignal, checkProject = true) {
     if (process.platform !== 'linux' || await configurationExists(path.join(this.options.configDirectory, codexConfiguration.account))
       || (checkProject && await projectHasConfiguration(cwd, codexConfiguration.project))) return null;
     const context = this.context(cwd, signal);
     const version = await this.runner({ ...context, args: ['--version'] });
     requireReadyProcess(version);
     if (version.reason !== 'exit' || version.exitCode !== 0 || version.stdout.trim() !== `codex-cli ${codexVersion}`) return null;
-    const sandbox = await this.runner({ ...context, args: ['sandbox', '--permission-profile',
-      access === 'read-only' ? ':read-only' : ':workspace', '-C', cwd, '-c', 'permissions={}', '--', '/bin/true'] });
+    // The command succeeds only when the sandbox starts and hides the account directory.
+    const sandbox = await this.runner({ ...context, args: ['sandbox', '--permission-profile', 'flow', '-C', cwd,
+      ...codexProfile(access, configDirectory, readable), '--', '/usr/bin/test', '!', '-r', configDirectory] });
     requireReadyProcess(sandbox);
     if (sandbox.reason !== 'exit' || sandbox.exitCode !== 0 || sandbox.cleanup === 'unverified') return null;
     const hooks = await inspectHooks(this.runner, context, this.options.reviewedHookHashes ?? []);
@@ -47,7 +63,8 @@ export class CodexAdapter implements ProviderAdapter {
   }
   async probe() {
     try {
-      const hooks = await this.ready(await realpath(this.options.home), 'read-only', undefined, false);
+      const [home, configDirectory] = [await realpath(this.options.home), await realpath(this.options.configDirectory)];
+      const hooks = await this.ready(home, 'read-only', configDirectory, [await installation(this.options.executable)], undefined, false);
       return hooks ? { structuredOutput: true, usageReporting: true, nativeHooks: hooks.nativeHooks,
         readOnlyMode: true, workspaceSandbox: true, mcpConfiguration: false } : { ...unavailable };
     } catch { return { ...unavailable }; }
@@ -63,13 +80,15 @@ export class CodexAdapter implements ProviderAdapter {
       const cwd = await realpath(request.cwd);
       const configDirectory = await realpath(this.options.configDirectory).catch(() => null);
       if (!configDirectory) return failure('AUTH_REQUIRED', 0, 'blocked');
-      if (!requestSupported({ ...request, cwd }, { ...this.options, configDirectory })) return failure('UNSUPPORTED_CAPABILITY', 0, 'blocked');
-      if (!await this.ready(cwd, request.access, bounded)) return interrupted(signal, deadline, failure('UNSUPPORTED_CAPABILITY', 0, 'blocked'));
+      const runtime = { ...this.options, configDirectory };
+      if (!requestSupported({ ...request, cwd }, runtime)) return failure('UNSUPPORTED_CAPABILITY', 0, 'blocked');
+      const readable = [await installation(this.options.executable), ...await readableOutside(cwd, runtime)];
+      if (!await this.ready(cwd, request.access, configDirectory, readable, bounded)) return interrupted(signal, deadline, failure('UNSUPPORTED_CAPABILITY', 0, 'blocked'));
       if (bounded.aborted) return failure(deadline.aborted ? 'TIMEOUT' : 'PROCESS_FAILED', 0, deadline.aborted ? 'blocked' : 'cancelled');
       temporary = await mkdtemp(path.join(os.tmpdir(), 'flow-codex-'));
       const schemaFile = path.join(temporary, 'schema.json');
       await writeFile(schemaFile, JSON.stringify(request.outputSchema), { mode: 0o600, flag: 'wx' });
-      const result = await this.runner({ ...this.context(cwd, bounded), args: codexArguments(request, this.options, schemaFile),
+      const result = await this.runner({ ...this.context(cwd, bounded), args: codexArguments(request, runtime, schemaFile, readable),
         stdin: request.prompt, timeoutMs: request.timeoutMs });
       outcome = interrupted(signal, deadline, parseCodex(result));
     } catch (error) { outcome = interrupted(signal, deadline, error instanceof ReadinessFailure ? error.result : undefined); }

@@ -78,6 +78,8 @@ export const configSchema = z.strictObject({
     targetContextTokens: z.number().int().positive().max(100000),
     // Git-ignored dependency directories (e.g. node_modules) linked into parallel worktrees.
     worktreeLinks: z.array(z.string().min(1).max(1024)).max(16).optional(),
+    // Directories outside the project that agents may read, e.g. a virtual environment. Never writable.
+    readablePaths: z.array(absolutePathSchema).max(16).optional(),
   }),
   checks: z.record(idSchema, checkSchema),
   mcp: z.strictObject({ enabledServers: ids }),

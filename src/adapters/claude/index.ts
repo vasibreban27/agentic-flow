@@ -2,21 +2,23 @@ import { realpath } from 'node:fs/promises';
 import path from 'node:path';
 import type { AgentRequest, ProviderAdapter } from '../../core/contracts/adapter.js';
 import { runProcess } from '../../infrastructure/process/runner.js';
-import { assertRuntime, configurationExists, failure, interrupted, projectHasConfiguration, ReadinessFailure, requireReadyProcess, requestSupported, unavailable } from '../shared.js';
+import { assertRuntime, configurationExists, failure, interrupted, projectHasConfiguration, readableOutside, ReadinessFailure, requireReadyProcess, requestSupported, unavailable } from '../shared.js';
 import type { RuntimeOptions } from '../shared.js';
 import { parseClaude } from './parser.js';
 
 export const claudeVersion = '2.1.332';
 // Existing provider configuration that blocks a run: per account and per project.
 export const claudeConfiguration = { account: 'settings.json', project: ['.claude/settings.json', '.claude/settings.local.json'] };
-export function claudeArguments(request: AgentRequest, options: RuntimeOptions): string[] {
+export function claudeArguments(request: AgentRequest, options: RuntimeOptions, readable: readonly string[] = []): string[] {
   const readOnly = request.access === 'read-only';
   const settings = {
     disableClaudeAiConnectors: true,
-    permissions: { allow: readOnly ? ['Read', 'Glob', 'Grep'] : ['Bash'],
+    // Covers the file tools in every mode and, for sandboxed Bash, the home directory and /mnt.
+    permissions: { blockReadsOutsideWorkingDirectories: true, allow: readOnly ? ['Read', 'Glob', 'Grep'] : ['Bash'],
       deny: ['Agent', 'Task', 'WebFetch', 'WebSearch', 'Write', 'Edit', ...(readOnly ? ['Bash'] : ['Read', 'Glob', 'Grep'])] },
     sandbox: { enabled: true, failIfUnavailable: true, allowUnsandboxedCommands: false,
-      filesystem: { denyWrite: [...(readOnly ? [request.cwd] : []), options.configDirectory], denyRead: [options.configDirectory] },
+      filesystem: { denyWrite: [...(readOnly ? [request.cwd] : []), options.configDirectory, ...readable], denyRead: [options.configDirectory],
+        ...(readable.length > 0 ? { allowRead: readable } : {}) },
       network: { allowedDomains: [], allowAllUnixSockets: false } },
   };
   return ['-p', '--output-format', 'json', '--no-session-persistence', '--restricted',
@@ -77,8 +79,9 @@ export class ClaudeAdapter implements ProviderAdapter {
       if (!requestSupported({ ...request, cwd }, runtime)) return failure('UNSUPPORTED_CAPABILITY', 0, 'blocked');
       if (!await this.ready(cwd, bounded)) return interrupted(signal, deadline, failure('UNSUPPORTED_CAPABILITY', 0, 'blocked'));
       if (bounded.aborted) return failure(deadline.aborted ? 'TIMEOUT' : 'PROCESS_FAILED', 0, deadline.aborted ? 'blocked' : 'cancelled');
+      const readable = await readableOutside(cwd, runtime);
       const result = await this.runner({ ...this.context(cwd, bounded),
-        args: claudeArguments({ ...request, cwd }, runtime), stdin: request.prompt, timeoutMs: request.timeoutMs });
+        args: claudeArguments({ ...request, cwd }, runtime, readable), stdin: request.prompt, timeoutMs: request.timeoutMs });
       return interrupted(signal, deadline, parseClaude(result));
     } catch (error) { return interrupted(signal, deadline, error instanceof ReadinessFailure ? error.result : undefined); }
   }

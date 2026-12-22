@@ -11,16 +11,18 @@ export type AdapterFactory = (id: string, config: Config) => ProviderAdapter;
 export function createAdapter(id: string, config: Config, outputs: readonly unknown[] = []): ProviderAdapter {
   if (id === 'fake') return new FakeAdapter(outputs);
   if (id !== 'claude' && id !== 'codex') throw new Error(`Unknown provider: ${id}`);
+  const { readablePaths, worktreeLinks } = config.execution;
+  const reads = { ...(readablePaths === undefined ? {} : { readablePaths }), ...(worktreeLinks === undefined ? {} : { worktreeLinks }) };
   try {
     if (id === 'claude') {
       const settings = config.providers?.claude;
       if (settings === undefined) throw new NotConfigured(id);
-      return new ClaudeAdapter({ ...settings });
+      return new ClaudeAdapter({ ...settings, ...reads });
     }
     const settings = config.providers?.codex;
     if (settings === undefined) throw new NotConfigured(id);
     const { reviewedHookHashes, ...runtime } = settings;
-    return new CodexAdapter({ ...runtime, ...(reviewedHookHashes === undefined ? {} : { reviewedHookHashes }) });
+    return new CodexAdapter({ ...runtime, ...reads, ...(reviewedHookHashes === undefined ? {} : { reviewedHookHashes }) });
   } catch (error) {
     if (error instanceof NotConfigured) {
       throw new Error(`Provider ${id} is not configured: add providers.${id} to .flow/config.json`);

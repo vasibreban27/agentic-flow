@@ -34,6 +34,7 @@ flow configure provider claude --executable "$(command -v claude)" --config-dire
 flow configure provider codex --executable "$(command -v codex)" --config-directory ~/.config/flow-codex --model <model>
 flow configure default claude    # used when --provider is omitted
 flow configure check pytest --timeout 120 -- /home/me/venvs/project/bin/python -m pytest -q -o pythonpath=src
+flow configure readable /home/me/venvs/project    # lets agents run that tool too
 flow doctor
 ```
 
@@ -41,6 +42,11 @@ A check needs a native executable, never a shell. `configure` only adds entries;
 `.flow/config.json` to change one, to use different models per tier, or to set the
 limits `maxAgentCalls`, `maxRunMinutes` and `taskTimeoutMinutes`. `doctor` lists what
 blocks each configured provider. `ready` does not prove that you are signed in.
+
+Agents can read the project, system files and the directories added with
+`configure readable`, nothing else in your home directory or under `/mnt`. Without that
+line Flow still runs the check, but the agent cannot try it first; `doctor` tells you.
+Never add a directory that holds keys or passwords. Checks themselves are not sandboxed.
 
 Flow refuses to run a provider if the project has `.claude/settings.json`,
 `.claude/settings.local.json` or `.codex/config.toml`.
@@ -74,7 +80,7 @@ An explicit `--provider` always wins over the default one.
 flow resume my-change
 ```
 
-The agent receives that reason. If you did not touch its changes, it continues from
+The agent receives that reason, and so does a later review. If you did not touch its changes, it continues from
 them. If you discard them first, it starts again but still knows what went wrong. If
 you edited them, Flow refuses: commit or discard your edits. Each task has at most two
 attempts (`maxAttemptsPerTask`). Tasks built with `--parallel 2` have only one.

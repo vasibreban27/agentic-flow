@@ -4,6 +4,7 @@ import type { Config } from '../core/contracts/schemas.js';
 
 const configureUsage = `Usage: flow configure provider <claude|codex> --executable <path> --config-directory <path> --model <name> [--home <path>]
        flow configure check <check-id> [--timeout <seconds>] -- <executable> [argument...]
+       flow configure readable <absolute-directory>
        flow configure default <fake|claude|codex>`;
 
 // Parses the arguments into one change of the configuration. The caller validates
@@ -17,6 +18,14 @@ export function parseConfigure(args: readonly string[]): { target: string; apply
     return { target: 'defaultProvider', apply(config) {
       if (name !== 'fake' && config.providers?.[name] === undefined) throw new Error(`Provider ${name} is not configured; run flow configure provider ${name} first`);
       return { ...config, defaultProvider: name };
+    } };
+  }
+  if (kind === 'readable') {
+    if (rest.length > 0) throw usage();
+    return { target: 'execution.readablePaths', apply(config) {
+      const current = config.execution.readablePaths ?? [];
+      if (current.includes(name)) throw new Error(`${name} is already readable`);
+      return { ...config, execution: { ...config.execution, readablePaths: [...current, name] } };
     } };
   }
   const separator = kind === 'check' ? rest.indexOf('--') : -1;

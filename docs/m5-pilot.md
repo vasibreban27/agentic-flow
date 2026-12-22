@@ -39,6 +39,27 @@ It exposed three problems, fixed afterwards and covered by tests, not by new liv
 calls: a missing Git identity was found only after the paid call; a blocked `build`
 exited with 0; and shortcut plans could add a manual check nobody asked for.
 
+## Retry, review fix and read limits
+
+On 2026-12-22, with seven approved calls on small disposable JavaScript projects:
+
+| Trial | Calls | Result |
+| --- | --- | --- |
+| `build`, failed check, `resume` (Claude), review (Codex) | 3 | `complete`. The failed check demanded a rule that was in no file the agent could open; the second attempt followed it |
+| Review (Claude), `fix` (Codex), new review (Claude) | 3 | `complete`. The review reported a planted path traversal as high; after the fix there were no findings |
+| First version of the retry trial (Claude) | 1 | Passed at once, because the agent had read the check script outside the project |
+
+The plans were written by hand and the planted defect came from a script, so planning was
+not tried. Two problems were fixed afterwards:
+
+1. Agents could read files outside the project
+   ([ADR 0007](decisions/0007-confined-agent-reads.md)). The limits were checked on WSL2
+   with both pinned CLIs driven by a local stand-in for the model API: home, `/mnt`, the
+   account directory and the primary checkout were hidden from a worktree, while Git, linked
+   dependencies and a configured virtual environment worked. No live model call used them yet.
+2. The reviewer reported the rule from the failed check as unrequested. It now receives
+   the corrected failure. Tests cover this, not a live call.
+
 ## Limits of this evidence
 
 - Small tasks in one small Python repository; Codex was the only builder.
