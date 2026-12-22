@@ -1,3 +1,4 @@
+import { realpath } from 'node:fs/promises';
 import { assertNotVersionOne, configSchema, planSchema } from '../contracts/schemas.js';
 import type { Config, Plan } from '../contracts/schemas.js';
 import { scopesOverlap } from './scopes.js';
@@ -18,7 +19,9 @@ export async function validateConfig(input: unknown, root: string): Promise<Conf
   for (const file of config.execution.readablePaths ?? []) {
     if (/[\x00-\x1f]/.test(file) || /(?:^|[\\/])\.\.?(?:[\\/]|$)/.test(file)) throw new Error(`Readable path must be plain, without . or ..: ${file}`);
     if (/^(?:[A-Za-z]:)?[\\/]*$/.test(file)) throw new Error('A readable path cannot be a whole drive or the filesystem root');
-    if (containsPath(file, root)) throw new Error(`Readable path contains the project itself: ${file}`);
+    // Compare real paths too: a symlink or a Windows short name is another name for the same directory.
+    const real = await realpath(file).catch(() => file);
+    if (containsPath(file, root) || containsPath(real, await realpath(root))) throw new Error(`Readable path contains the project itself: ${file}`);
     for (const settings of Object.values(config.providers ?? {})) {
       if (settings === undefined) continue;
       if (containsPath(file, settings.home)) throw new Error(`Readable path would expose the whole home directory: ${file}`);

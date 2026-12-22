@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -7,7 +7,7 @@ import { providerReadiness } from '../src/cli/readiness.js';
 import type { Config } from '../src/core/contracts/schemas.js';
 import { JsonStore } from '../src/infrastructure/filesystem/json-store.js';
 import { assetRoot } from '../src/infrastructure/assets/load.js';
-import { defaultConfig, fixtureRepo, scriptedAdapter } from './helpers.js';
+import { defaultConfig, fixtureRepo, scriptedAdapter, tempRoot } from './helpers.js';
 
 const provider = ['provider', 'claude', '--executable', '/opt/claude', '--config-directory', '/opt/account', '--model', 'sonnet'];
 async function repo() {
@@ -61,11 +61,14 @@ describe('readable directories', { timeout: 60_000 }, () => {
     const adapter = scriptedAdapter(() => { throw new Error('no model call'); });
     const notes = async () => (await runCli(['doctor'], h.root, { adapter: () => adapter }) as { limitations: string[] }).limitations.join('\n');
     expect(await notes()).toContain('only Flow can afterwards: unit.');
+    // Another name for the project, like a symlink or a Windows short name.
+    const alias = path.join(await tempRoot(), 'alias');
+    await symlink(h.root, alias, 'junction');
     const before = await h.read();
     for (const [target, message] of [
       ['venv', 'absolute path'], ['/', 'whole drive'], ['C:\\', 'whole drive'], ['/home', 'home directory'], ['/home/me/', 'home directory'],
       ['/home/me/.config', 'account directory'], ['/home/me/.config/account/x', 'account directory'], ['/home/me/venv/../.ssh', 'without . or ..'],
-      [h.root, 'contains the project'],
+      [h.root, 'contains the project'], [alias, 'contains the project'],
     ] as [string, string][]) await expect(h.configure('readable', target), target).rejects.toThrow(message);
     expect(await h.read()).toEqual(before);
     expect(await h.configure('readable', '/home/me/venv')).toMatchObject({ configured: 'execution.readablePaths' });
