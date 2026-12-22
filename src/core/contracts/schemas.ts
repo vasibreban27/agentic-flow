@@ -168,7 +168,7 @@ export type TaskProgress = z.infer<typeof taskProgressSchema>;
 export const journalEventSchema = z.strictObject({
   seq: count, at: z.iso.datetime(),
   event: z.enum(['draft', 'approve', 'start-run', 'resume-run', 'start-task', 'task-built', 'task-verified',
-    'integrate-wave', 'block', 'finish-build', 'start-verify', 'verify-passed', 'complete', 'reconcile']),
+    'integrate-wave', 'block', 'finish-build', 'start-fix', 'finish-fix', 'start-verify', 'verify-passed', 'complete', 'reconcile']),
   from: planStatusSchema.nullable(), to: planStatusSchema, taskId: idSchema.nullable(),
   stop: stopReasonSchema.nullable(), head: commitSchema,
 });
@@ -184,12 +184,24 @@ export const stateSchema = z.strictObject({
   lastEvent: journalEventSchema,
   evidence: z.array(evidenceRecordSchema).max(1024),
   attestations: z.array(attestationSchema).max(256),
+  // Review fix rounds used; absent in states written before `flow fix` existed.
+  reviewFixes: z.number().int().min(0).max(1).optional(),
 });
 export type State = z.infer<typeof stateSchema>;
 export function parseState(input: unknown): State {
   assertNotVersionOne(input, 'state');
   return stateSchema.parse(input);
 }
+
+// Why the last attempt of a task stopped, kept for the next attempt. Text is redacted before it is stored.
+export const taskFailureSchema = z.strictObject({
+  schemaVersion: z.literal(1), planId: idSchema, taskId: idSchema, attempt: z.number().int().min(1).max(2),
+  detail: text,
+  check: z.strictObject({ id: idSchema, stdout: z.string().max(16384), stderr: z.string().max(16384) }).nullable(),
+  // Fingerprint of the changes a failed check left in the working tree; null when nothing may be continued.
+  tree: hashSchema.nullable(),
+});
+export type TaskFailure = z.infer<typeof taskFailureSchema>;
 
 // One entry per dispatched provider call. `started` without a result means the process was interrupted.
 export const usageLedgerSchema = z.strictObject({
@@ -227,5 +239,5 @@ export const schemas = {
   'task-report': taskReportSchema, 'review-report': reviewReportSchema,
   approval: approvalSchema, state: stateSchema, 'journal-event': journalEventSchema,
   'evidence-record': evidenceRecordSchema, attestation: attestationSchema, 'execution-result': executionResultSchema,
-  'project-profile': projectProfileSchema, 'usage-ledger': usageLedgerSchema,
+  'project-profile': projectProfileSchema, 'usage-ledger': usageLedgerSchema, 'task-failure': taskFailureSchema,
 };

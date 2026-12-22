@@ -1,8 +1,10 @@
-import { realpath } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { createReadStream } from 'node:fs';
+import { lstat, readlink, realpath } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { commitSchema, idSchema } from '../../core/contracts/schemas.js';
-import { confinedPath, isWithin } from '../../core/policy/paths.js';
+import { confinedPath, isMissing, isWithin } from '../../core/policy/paths.js';
 import { runProcess } from '../process/runner.js';
 
 const literal = { GIT_LITERAL_PATHSPECS: '1' } as const;
@@ -56,6 +58,26 @@ export async function changes(root: string): Promise<string[]> {
     }
   }
   return [...found].sort();
+}
+
+// Identifies the exact uncommitted content: paths, kinds and bytes. Any later edit changes it.
+export async function changesFingerprint(root: string): Promise<string> {
+  const total = createHash('sha256');
+  for (const file of await changes(root)) {
+    const target = path.join(root, file);
+    let entry = 'missing';
+    try {
+      const stat = await lstat(target);
+      if (stat.isSymbolicLink()) entry = `link ${await readlink(target)}`;
+      else if (stat.isFile()) {
+        const content = createHash('sha256');
+        for await (const chunk of createReadStream(target)) content.update(chunk as Buffer);
+        entry = `file ${stat.mode & 0o111} ${content.digest('hex')}`;
+      } else entry = 'other';
+    } catch (error) { if (!isMissing(error)) throw error; }
+    total.update(JSON.stringify([file, entry]));
+  }
+  return total.digest('hex');
 }
 
 // Unified diff between two commits, bounded: `truncated` is true when the output hit maxBytes.

@@ -93,7 +93,7 @@ describe('M1 CLI in disposable repositories', { timeout: 60_000 }, () => {
     for (const args of [['build'], ['build', 'demo'], ['build', 'demo', '--provider', 'fake', '--extra'], ['build', '../escape', '--provider', 'fake']]) {
       await expect(runCli(args, root), args.join(' ')).rejects.toThrow();
     }
-    await expect(runCli(['build', 'demo'], root)).rejects.toThrow('Usage: flow build');
+    await expect(runCli(['build'], root)).rejects.toThrow('Usage: flow build');
     expect(await runCli(['--help'], root)).toContain('flow build');
   });
   it('refuses to build a draft', async () => {
@@ -248,10 +248,10 @@ describe('M3 slice 6: providers, verify and review through runCli', { timeout: 1
       [['plan', 'Goal', '--provider', 'claude'], 'Usage: flow plan'],
       [['plan', 'Goal', '--id', 'demo', '--provider'], 'Usage: flow plan'],
       [['plan', 'Goal', '--provider', 'claude', '--name', 'demo'], 'Usage: flow plan'],
-      [['build', 'demo'], 'Usage: flow build'],
+      [['build'], 'Usage: flow build'],
+      [['fix', 'demo', '--parallel', '2'], 'Usage: flow fix'],
       [['build', 'demo', '--provider'], 'Usage: flow build'],
       [['verify'], 'Usage: flow verify'],
-      [['verify', 'demo', '--review'], 'Usage: flow verify'],
       [['verify', 'demo', '--provider', 'claude'], 'Usage: flow verify'],
       [['verify', 'demo', '--review', '--review', '--provider', 'claude'], 'Usage: flow verify'],
       [['verify', 'demo', '--bogus'], 'Usage: flow verify'],

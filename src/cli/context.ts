@@ -3,7 +3,7 @@ import {
   planOutputRules, reviewOutputRules, taskOutputRules,
 } from '../core/context/compose.js';
 import type { ComposedContext } from '../core/context/compose.js';
-import type { Config, Plan, PlanTask, State } from '../core/contracts/schemas.js';
+import type { Config, Plan, PlanTask, State, TaskFailure } from '../core/contracts/schemas.js';
 import { shortcuts } from '../core/policy/shortcuts.js';
 import type { PlanMode } from '../core/policy/shortcuts.js';
 import { loadRole, loadShared, loadSkill } from '../infrastructure/assets/load.js';
@@ -16,7 +16,7 @@ import type { JsonStore } from '../infrastructure/filesystem/json-store.js';
 // discovery, project instructions, verified dependencies and readFirst excerpts as
 // optional, redacted material within the configured token target. No model call.
 export async function composeBuildContext(root: string, store: JsonStore, plan: Plan, config: Config,
-  task: PlanTask, state: State): Promise<ComposedContext> {
+  task: PlanTask, state: State, previous?: { failure: TaskFailure; kept: boolean }): Promise<ComposedContext> {
   const profile = await discover(root, store);
   const progress = new Map(state.tasks.map(item => [item.id, item]));
   const titles = new Map(plan.tasks.map(item => [item.id, item.title]));
@@ -29,6 +29,7 @@ export async function composeBuildContext(root: string, store: JsonStore, plan: 
     }),
     dependencies: task.dependsOn.map(id => ({ id, title: titles.get(id) ?? id, commit: progress.get(id)?.commit ?? null })),
     profile, instructions: await readInstructions(root, profile), excerpts: await readExcerpts(root, task.readFirst),
+    ...(previous === undefined ? {} : { previous }),
     targetTokens: config.execution.targetContextTokens,
   });
 }

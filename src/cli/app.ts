@@ -1,13 +1,16 @@
 import { FakeAdapter } from '../adapters/fake/index.js';
-import type { Check, Config, Plan, State } from '../core/contracts/schemas.js';
-import { configSchema, defaultConfig, idSchema, parseState, planSchema } from '../core/contracts/schemas.js';
+import type { Check, Config, Plan, State, TaskFailure } from '../core/contracts/schemas.js';
+import { configSchema, defaultConfig, idSchema, parseState, planSchema, reviewReportSchema, taskFailureSchema } from '../core/contracts/schemas.js';
 import { executeValidated } from '../core/contracts/execute.js';
 import { assertUnprotected, confinedPath } from '../core/policy/paths.js';
 import { assertShortcutPlan, assertShortcutReady } from '../core/policy/shortcuts.js';
 import { validateConfig, validatePlan } from '../core/policy/validate.js';
 import { approve, assertBinding, draftState, hash } from '../core/state/approval.js';
 import { attest } from '../core/state/evidence.js';
+import { redact } from '../core/context/redact.js';
 import { runBuild } from '../core/workflow/build.js';
+import type { BuildPorts } from '../core/workflow/build.js';
+import { fixTask, runFix } from '../core/workflow/fix.js';
 import { callReviewer, isBlocking, reviewDiffLimit } from '../core/workflow/review.js';
 import { runVerify } from '../core/workflow/verify.js';
 import { summarizeUsage } from '../core/usage/summary.js';
@@ -24,6 +27,7 @@ import type { WorkerWorktree } from '../infrastructure/git/worktrees.js';
 import { runParallelWave } from '../infrastructure/git/parallel-wave.js';
 import type { WaveCheckpoint } from '../infrastructure/git/parallel-wave.js';
 import { composeBuildContext, composeDiffReviewerContext, composePlanningContext, composeReviewerContext } from './context.js';
+import { parseFlags } from './args.js';
 import { parseConfigure } from './configure.js';
 import { doctor } from './doctor.js';
 import { providerReadiness } from './readiness.js';
@@ -37,23 +41,26 @@ const help = `Agentic Flow
   flow init
   flow configure provider <claude|codex> --executable <path> --config-directory <path> --model <name> [--home <path>]
   flow configure check <check-id> [--timeout <seconds>] -- <executable> [argument...]
-  flow plan <goal> --provider <fake|claude|codex> --id <plan-id>
-  flow debug <problem> --provider <claude|codex> --id <plan-id>
-  flow refactor <goal> --provider <claude|codex> --id <plan-id>
-  flow review --provider <claude|codex> [--base <branch|commit>]
+  flow configure default <fake|claude|codex>
+  flow plan <goal> --id <plan-id> [--provider <fake|claude|codex>]
+  flow debug <problem> --id <plan-id> [--provider <claude|codex>]
+  flow refactor <goal> --id <plan-id> [--provider <claude|codex>]
+  flow review [--provider <claude|codex>] [--base <branch|commit>]
   flow approve <plan-id>
   flow status <plan-id>
   flow usage <plan-id>
   flow attest <plan-id> <check-id> [--task <task-id>] --confirm
-  flow build <plan-id> --provider <fake|claude|codex> [--parallel 2]
-  flow verify <plan-id> [--review --provider <fake|claude|codex>]
+  flow build <plan-id> [--provider <fake|claude|codex>] [--parallel 2]
+  flow verify <plan-id> [--review [--provider <fake|claude|codex>]]
+  flow fix <plan-id> [--provider <claude|codex>]
   flow resume <plan-id> [--provider <fake|claude|codex>] [--parallel 2]
   flow clean [--confirm]
   flow discover
   flow context <plan-id> <task-id>
 
 Doctor explains whether the configured providers can run here; it calls no model.
-Configure adds one provider or process check and never replaces an entry.
+Configure adds one provider or process check and never replaces one; \`configure default\` sets the
+provider used when --provider is omitted. While it is fake, --provider is required.
 Debug creates a one-task bugfix plan with a regression test; refactor creates at most 4 tasks
 that keep behavior. Both need a process check and use the same approve, build and verify steps.
 Review reads tracked changes against HEAD, or this branch since --base, and needs no plan.
@@ -65,7 +72,11 @@ Build runs approved tasks sequentially unless --parallel 2 is explicitly set in
 an approved maxParallel=2 configuration. Parallel workers use separate worktrees.
 Verify needs a built plan and manual attestations at HEAD, re-runs every process check,
 optionally reviews the diff read-only, then completes or blocks. Sensitive plans need --review.
-Build, verify and resume exit with 2 when the plan is blocked; any error exits with 1.
+Resume tells the agent why its last attempt failed, and lets it continue on the changes a failed
+check left behind, as long as nobody edited them.
+Fix makes one developer call for the high and critical findings of the last review, inside the
+paths the plan already owns, at most maxReviewFixRounds times. Then run verify --review again.
+Build, verify, fix and resume exit with 2 when the plan is blocked; any error exits with 1.
 Clean lists finished parallel worktrees; --confirm removes those whose commits are on their
 branch, with the ignored files listed. Unfinished, changed or unknown worktrees are kept.
 Usage lists every recorded provider call; unknown values are null and never estimated.
@@ -85,7 +96,7 @@ export async function runCli(args: readonly string[], cwd: string, deps: CliDeps
     if (rest.length) throw new Error('doctor takes no arguments');
     return doctor(cwd, undefined, await configuredProviders(cwd, deps));
   }
-  if (!['init', 'configure', 'clean', 'plan', 'debug', 'refactor', 'review', 'approve', 'status', 'usage', 'attest', 'build', 'verify', 'resume', 'discover', 'context'].includes(command)) throw new Error(`Unknown or unavailable command: ${command}`);
+  if (!['init', 'configure', 'clean', 'plan', 'debug', 'refactor', 'review', 'approve', 'status', 'usage', 'attest', 'build', 'verify', 'fix', 'resume', 'discover', 'context'].includes(command)) throw new Error(`Unknown or unavailable command: ${command}`);
   if ((command === 'init' || command === 'discover') && rest.length) throw new Error(`${command} takes no arguments`);
   let id: string | undefined;
   let goal: string | undefined;
@@ -120,52 +131,35 @@ export async function runCli(args: readonly string[], cwd: string, deps: CliDeps
     if (rest.length !== 2) throw new Error('Usage: flow context <plan-id> <task-id>');
     id = idSchema.parse(rest[0]);
     taskId = idSchema.parse(rest[1]);
-  } else if (command === 'build') {
-    if ((rest.length !== 3 && rest.length !== 5) || rest[1] !== '--provider'
-      || (rest.length === 5 && (rest[3] !== '--parallel' || rest[4] !== '2'))) {
-      throw new Error('Usage: flow build <plan-id> --provider <id> [--parallel 2]');
-    }
+  } else if (command === 'build' || command === 'resume' || command === 'fix') {
+    const usage = `Usage: flow ${command} <plan-id> [--provider <id>]${command === 'fix' ? '' : ' [--parallel 2]'}`;
+    if (rest[0] === undefined) throw new Error(usage);
     id = idSchema.parse(rest[0]);
-    provider = idSchema.parse(rest[2]);
-    parallel = rest.length === 5;
+    const flags = parseFlags(rest.slice(1), command === 'fix' ? ['--provider'] : ['--provider', '--parallel'], [], usage);
+    provider = idSchema.optional().parse(flags.get('--provider'));
+    parallel = flags.has('--parallel');
+    if (parallel && flags.get('--parallel') !== '2') throw new Error(usage);
   } else if (command === 'verify') {
-    const usage = 'Usage: flow verify <plan-id> [--review --provider <id>]';
-    const [planArg, ...options] = rest;
-    if (planArg === undefined) throw new Error(usage);
-    for (let index = 0; index < options.length; index += 1) {
-      if (options[index] === '--review' && !review) review = true;
-      else if (options[index] === '--provider' && provider === undefined && options[index + 1] !== undefined) {
-        index += 1;
-        provider = idSchema.parse(options[index]);
-      } else throw new Error(usage);
-    }
-    if (review !== (provider !== undefined)) throw new Error(usage);
-    id = idSchema.parse(planArg);
-  } else if (command === 'resume') {
-    const usage = 'Usage: flow resume <plan-id> [--provider <id>] [--parallel 2]';
-    if (rest.length < 1) throw new Error(usage);
+    const usage = 'Usage: flow verify <plan-id> [--review [--provider <id>]]';
+    if (rest[0] === undefined) throw new Error(usage);
+    const flags = parseFlags(rest.slice(1), ['--provider'], ['--review'], usage);
+    review = flags.has('--review');
+    provider = idSchema.optional().parse(flags.get('--provider'));
+    if (provider !== undefined && !review) throw new Error(usage);
     id = idSchema.parse(rest[0]);
-    for (let index = 1; index < rest.length; index += 2) {
-      if (rest[index] === '--provider' && provider === undefined && rest[index + 1] !== undefined) {
-        provider = idSchema.parse(rest[index + 1]);
-      } else if (rest[index] === '--parallel' && !parallel && rest[index + 1] === '2') {
-        parallel = true;
-      } else throw new Error(usage);
-    }
   } else if (command === 'review') {
-    if ((rest.length !== 2 && rest.length !== 4) || rest[0] !== '--provider' || (rest.length === 4 && rest[2] !== '--base')) {
-      throw new Error('Usage: flow review --provider <id> [--base <branch|commit>]');
-    }
-    provider = idSchema.parse(rest[1]);
-    baseRef = rest[3];
+    const flags = parseFlags(rest, ['--provider', '--base'], [], 'Usage: flow review [--provider <id>] [--base <branch|commit>]');
+    provider = idSchema.optional().parse(flags.get('--provider'));
+    baseRef = flags.get('--base');
     id = `review-${new Date().toISOString().replace(/[^0-9]/g, '')}`;
   } else if (command === 'plan' || command === 'debug' || command === 'refactor') {
-    if (rest.length !== 5 || rest[1] !== '--provider' || rest[3] !== '--id') {
-      throw new Error(`Usage: flow ${command} <${command === 'debug' ? 'problem' : 'goal'}> --provider <id> --id <plan-id>`);
-    }
+    const usage = `Usage: flow ${command} <${command === 'debug' ? 'problem' : 'goal'}> --id <plan-id> [--provider <id>]`;
     goal = rest[0];
-    provider = idSchema.parse(rest[2]);
-    id = idSchema.parse(rest[4]);
+    if (goal === undefined || goal.startsWith('--')) throw new Error(usage);
+    const flags = parseFlags(rest.slice(1), ['--provider', '--id'], [], usage);
+    provider = idSchema.optional().parse(flags.get('--provider'));
+    if (!flags.has('--id')) throw new Error(usage);
+    id = idSchema.parse(flags.get('--id'));
   } else if (command !== 'init' && command !== 'configure' && command !== 'discover') {
     if (rest.length !== 1) throw new Error(`Usage: flow ${command} <plan-id>`);
     id = idSchema.parse(rest[0]);
@@ -220,13 +214,33 @@ export async function runCli(args: readonly string[], cwd: string, deps: CliDeps
     const config = configSchema.safeParse(await store.read('config.json').catch(() => null));
     return summarizeUsage(ledger, config.success ? config.data.execution.maxAgentCalls : null);
   }
+  const failureName = `reports/${planId}-failure.json`;
+  // The stored failure counts only for the exact task and attempt that is blocked now.
+  const previousAttempt = async (state: State, task: string): Promise<{ failure: TaskFailure; kept: boolean } | undefined> => {
+    if (!await store.exists(failureName)) return undefined;
+    const failure = taskFailureSchema.parse(await store.read(failureName));
+    const progress = state.tasks.find(item => item.id === task);
+    if (failure.planId !== planId || failure.taskId !== task || progress?.status !== 'blocked'
+      || progress.attempts !== failure.attempt) return undefined;
+    const kept = failure.tree !== null && (await repository.changes(root)).length > 0
+      && await repository.changesFingerprint(root) === failure.tree;
+    return { failure, kept };
+  };
+  // An omitted --provider means the configured default. `fake` only demonstrates planning, so it is never implied.
+  const chooseProvider = (config: Config): string => {
+    if (provider !== undefined) return provider;
+    if (config.defaultProvider === 'fake') {
+      throw new Error('Pass --provider <id>, or set one with: flow configure default <claude|codex>');
+    }
+    return config.defaultProvider;
+  };
   return store.locked(async () => {
     if (command === 'context') {
       // A preview for a person: no model call, no state change; only the discovery cache may be written.
       const { config, plan, state } = await load();
       const task = plan.tasks.find(item => item.id === taskId);
       if (task === undefined) throw new Error(`Unknown task: ${taskId ?? ''}`);
-      return composeBuildContext(root, store, plan, config, task, state);
+      return composeBuildContext(root, store, plan, config, task, state, await previousAttempt(state, task.id));
     }
     const head = await headCommit(root);
     const gitPorts = () => ({ head: () => repository.head(root), changes: () => repository.changes(root) });
@@ -251,6 +265,8 @@ export async function runCli(args: readonly string[], cwd: string, deps: CliDeps
       return {
         status: result.state.status, stop: result.state.stop, evidence: result.state.evidence.length,
         ...(result.review === undefined ? {} : { review: result.review }),
+        ...(result.state.stop?.reason === 'decision' && (result.state.reviewFixes ?? 0) < config.execution.maxReviewFixRounds
+          ? { next: `flow fix ${planId}` } : {}),
       };
     };
     const stored = async (name: string, parse: (input: unknown) => unknown) => {
@@ -263,26 +279,70 @@ export async function runCli(args: readonly string[], cwd: string, deps: CliDeps
     const waveName = `waves/${planId}.json`;
     const loadWave = async (): Promise<WaveCheckpoint | null> =>
       await store.exists(waveName) ? await store.read(waveName) as WaveCheckpoint : null;
+    const workerPorts = (plan: Plan, config: Config, onFailedCheck: (check: NonNullable<TaskFailure['check']>) => void): BuildPorts => ({
+      git: {
+        head: () => repository.head(root), branch: () => repository.branch(root),
+        changes: () => repository.changes(root),
+        commit: (paths, message) => repository.commit(root, paths, message),
+      },
+      adapter: provider === undefined ? new FakeAdapter([]) : metered(provider, config), root,
+      runCheck: async (checkId, check, task, commit) => {
+        const { record, stdoutTail, stderrTail } = await runCheck({
+          root, checkId, check, taskId: task, commit, now: () => new Date().toISOString(), signal: abort.signal,
+        });
+        if (record.outcome !== 'pass') onFailedCheck({ id: checkId, stdout: stdoutTail, stderr: stderrTail });
+        return record;
+      },
+      bindings,
+      isConfined: file => repository.isCommittable(root, file),
+      spentCalls: () => ledgerFor(config).spent(),
+      compose: async (task, current) => (await composeBuildContext(root, store, plan, config, task, current)).prompt,
+      save: next => saveState(store, planId, next), now: () => new Date().toISOString(), signal: abort.signal,
+    });
     const build = async (state: State, plan: Plan, config: Config, resuming: boolean) => {
       if (provider === undefined && state.tasks.some(task => task.status !== 'verified')) {
         throw new Error('Resume needs --provider to continue build tasks');
       }
       if (state.tasks.some(task => task.status !== 'verified')) await repository.assertIdentity(root);
+      // Read before the state changes: only the task that is blocked now has a previous attempt.
+      const stopped = resuming ? state.stop?.taskId ?? null : null;
+      const previous = stopped === null ? undefined : await previousAttempt(state, stopped);
+      let failedCheck: TaskFailure['check'] = null;
+      const ports = workerPorts(plan, config, result => { failedCheck = result; });
       const final = await runBuild(state, plan, config, {
-        git: {
-          head: () => repository.head(root), branch: () => repository.branch(root),
-          changes: () => repository.changes(root),
-          commit: (paths, message) => repository.commit(root, paths, message),
-        },
-        adapter: provider === undefined ? new FakeAdapter([]) : metered(provider, config), root,
-        runCheck: processCheck,
-        bindings,
-        isConfined: file => repository.isCommittable(root, file),
-        spentCalls: () => ledgerFor(config).spent(),
-        compose: async (task, current) => (await composeBuildContext(root, store, plan, config, task, current)).prompt,
-        save: next => saveState(store, planId, next), now: () => new Date().toISOString(), signal: abort.signal,
+        ...ports,
+        keptFailedChanges: async () => previous?.kept ?? false,
+        compose: async (task, current) => (await composeBuildContext(root, store, plan, config, task, current,
+          task.id === stopped ? previous : undefined)).prompt,
       }, resuming);
-      return { status: final.status, tasks: final.tasks, stop: final.stop };
+      const taskId = final.stop?.taskId ?? null;
+      if (final.stop === null || taskId === null) return { status: final.status, tasks: final.tasks, stop: final.stop };
+      const clean = (text: string) => redact(text).text;
+      const check = failedCheck as TaskFailure['check'];
+      await store.write(failureName, taskFailureSchema.parse({
+        schemaVersion: 1, planId, taskId, attempt: final.tasks.find(task => task.id === taskId)?.attempts,
+        detail: clean(final.stop.detail).slice(0, 8192),
+        check: check === null ? null : { id: check.id, stdout: clean(check.stdout), stderr: clean(check.stderr) },
+        tree: check === null || final.stop.reason !== 'blocked' ? null : await repository.changesFingerprint(root),
+      }));
+      return { status: final.status, tasks: final.tasks, stop: final.stop, failure: `.flow/${failureName}` };
+    };
+    const fix = async (state: State, plan: Plan, config: Config) => {
+      const reportName = `reports/${planId}-review.json`;
+      if (state.stop?.reason !== 'decision' || !await store.exists(reportName)) {
+        throw new Error(`Nothing to fix: no review with blocking findings stopped this plan (it is ${state.status})`);
+      }
+      const { report } = z.object({ report: reviewReportSchema }).parse(await store.read(reportName));
+      if (report.taskId !== planId) throw new Error('The stored review belongs to another plan');
+      fixTask(plan, config, report);
+      const chosen = chooseProvider(config);
+      await repository.assertIdentity(root);
+      provider = chosen;
+      const final = await runFix(state, plan, config, report, workerPorts(plan, config, () => {}));
+      return {
+        status: final.status, stop: final.stop, commit: final.status === 'built' ? final.expectedHead : null,
+        ...(final.status === 'built' ? { next: `flow verify ${planId} --review` } : {}),
+      };
     };
     const buildParallel = async (state: State, plan: Plan, config: Config) => {
       if (config.execution.maxParallel !== 2) throw new Error('Parallel build needs an approved maxParallel=2 configuration');
@@ -334,9 +394,15 @@ export async function runCli(args: readonly string[], cwd: string, deps: CliDeps
         if (current.status === 'built') return { status: current.status, tasks: current.tasks, stop: null };
       }
     };
+    if (command === 'fix') {
+      const { config, plan, state } = await load();
+      assertBinding(state, plan, config, head);
+      return fix(state, plan, config);
+    }
     if (command === 'verify' || command === 'build') {
       const { config, plan, state } = await load();
       assertBinding(state, plan, config, head);
+      if (command === 'build' || review) provider = chooseProvider(config);
       if (command === 'verify') return verify(state, plan, config, false);
       const saved = await loadWave();
       if (!parallel && saved?.planId === planId && saved.baseCommit === state.expectedHead) {
@@ -356,7 +422,8 @@ export async function runCli(args: readonly string[], cwd: string, deps: CliDeps
       const recovered = activeWave ? state : reconcile(state, plan, await repository.observe(root), new Date().toISOString());
       if (recovered !== state) {
         const task = state.tasks.find(item => item.status === 'built');
-        const owned = plan.tasks.find(item => item.id === task?.id)?.owns ?? [];
+        // Without a built task this is a review fix, which may touch every path the plan owns.
+        const owned = task === undefined ? plan.tasks.flatMap(item => item.owns) : plan.tasks.find(item => item.id === task.id)?.owns ?? [];
         const paths = await repository.changedPaths(root, state.expectedHead, recovered.expectedHead);
         if (paths.length === 0) throw new Error('Reconciliation commit has no changed paths');
         for (const file of paths) {
@@ -381,6 +448,10 @@ export async function runCli(args: readonly string[], cwd: string, deps: CliDeps
       if (state.status === 'built' || state.status === 'verifying' || stoppedVerify) {
         return verify(state, plan, config, true);
       }
+      // Verification above stays free of model calls unless --provider asks for a review.
+      if (provider === undefined && config.defaultProvider !== 'fake' && state.tasks.some(task => task.status !== 'verified')) {
+        provider = config.defaultProvider;
+      }
       return parallel ? buildParallel(state, plan, config) : build(state, plan, config, true);
     }
     if (command === 'approve') {
@@ -399,7 +470,7 @@ export async function runCli(args: readonly string[], cwd: string, deps: CliDeps
     }
     const config = await validateConfig(await store.read('config.json'), root);
     if (command === 'review') {
-      const adapter = metered(provider ?? '', config);
+      const adapter = metered(chooseProvider(config), config);
       const diff = await readReviewDiff(root, baseRef, reviewDiffLimit);
       const { source, base, files, excluded, untracked, truncated } = diff;
       if (files.length === 0) {
@@ -424,7 +495,7 @@ export async function runCli(args: readonly string[], cwd: string, deps: CliDeps
     if (await store.exists(`plans/${planId}.json`) || await store.exists(`state/${planId}.json`)) {
       throw new Error('Plan id already exists; use a new id');
     }
-    const chosen = provider ?? 'fake';
+    const chosen = chooseProvider(config);
     if (mode !== 'plan') {
       if (chosen === 'fake' && deps.adapter === undefined) throw new Error(`flow ${mode} needs a real provider; the fake one only demonstrates planning`);
       assertShortcutReady(mode, config);

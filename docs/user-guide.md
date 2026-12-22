@@ -32,6 +32,7 @@ CODEX_HOME=~/.config/flow-codex codex login
 flow init
 flow configure provider claude --executable "$(command -v claude)" --config-directory ~/.config/flow-claude --model <model>
 flow configure provider codex --executable "$(command -v codex)" --config-directory ~/.config/flow-codex --model <model>
+flow configure default claude    # used when --provider is omitted
 flow configure check pytest --timeout 120 -- /home/me/venvs/project/bin/python -m pytest -q -o pythonpath=src
 flow doctor
 ```
@@ -55,13 +56,41 @@ flow verify my-change --review --provider claude
 flow usage my-change
 ```
 
-`build`, `verify` and `resume` exit with 0 on success, 2 when the plan is blocked and
+`build`, `verify`, `fix` and `resume` exit with 0 on success, 2 when the plan is blocked and
 1 on any other error, so a script can stop. Git needs `user.name` and `user.email`;
 Flow checks them before it calls a provider.
 
 A manual check also needs `flow attest my-change <check-id> --confirm` before
 `verify`. Read `.flow/reports/my-change-review.json`: low and medium findings do
 not block. Flow commits locally and never pushes.
+
+An explicit `--provider` always wins over the default one.
+
+## When a check fails
+
+`build` stops and names a report with the reason and the end of the check's output:
+
+```sh
+flow resume my-change
+```
+
+The agent receives that reason. If you did not touch its changes, it continues from
+them. If you discard them first, it starts again but still knows what went wrong. If
+you edited them, Flow refuses: commit or discard your edits. Each task has at most two
+attempts (`maxAttemptsPerTask`). Tasks built with `--parallel 2` have only one.
+
+## When the review finds a serious problem
+
+A `high` or `critical` finding stops the plan with `decision`. Read the report, then:
+
+```sh
+flow fix my-change              # one developer call, only in paths the plan owns
+flow verify my-change --review  # reviews the whole change again
+```
+
+A manual check must be attested again, because the fix is a new commit. There is one
+fix round per plan (`maxReviewFixRounds`, 0 turns it off). If the finding is wrong or
+needs files outside the plan, do not run `fix`; make a new plan or decide yourself.
 
 ## Shortcuts
 
@@ -86,10 +115,10 @@ after `git add`. `blocking` is true when a finding is high or critical.
 
 | `stop.reason` | What to do |
 | --- | --- |
-| `blocked` | Read `detail`. Clean the tree if needed, then `flow resume <id> --provider <p>` |
+| `blocked` | Read `detail`. Then `flow resume <id>`. After a failure other than a check, clean the tree first |
 | `limit` | Verified commits are kept. Make a new plan for the remaining work |
 | `scope` | The agent or a check touched a file outside the plan. Inspect it, then re-plan |
-| `decision` | The agent or the reviewer needs your decision. Decide, then re-plan |
+| `decision` | After a review: `flow fix <id>`. Otherwise decide, then re-plan |
 
 Changing the configuration or a plan invalidates its approval. Use a new plan id.
 
@@ -108,3 +137,12 @@ A worktree is removable when all its commits are on its branch and nothing in it
 uncommitted. `ignored` names the Git-ignored files that are deleted with it, so copy
 any result file you need first. Unfinished, stopped or changed worktrees are kept:
 inspect one, then remove it yourself with `git worktree remove <path>`.
+
+## Recovery after a crash
+
+- `flow resume` continues from the saved state. If Flow crashed between a commit and
+  saving it, `resume` recognizes that commit.
+- "Flow mutation locked" means another Flow command is running or one crashed. Make sure
+  none is active, then delete `.flow/state/mutation.lock`.
+- A plan id cannot be reused, not even after a failed plan. Choose a new one.
+- If HEAD moved outside Flow, `resume` refuses. Inspect the branch and make a new plan.
