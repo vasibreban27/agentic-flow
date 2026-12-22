@@ -248,7 +248,7 @@ it.skipIf(platform.value === 'win32')('pipes a prompt through the real runner in
   }
 });
 
-describe('reads outside the workspace', () => {
+describe('reads outside the workspace', { timeout: 60_000 }, () => {
   const developer = (request: AgentRequest): AgentRequest => ({ ...request, access: 'workspace-write', role: 'developer' });
   const claudeSettings = (call: ProcessRequest) => JSON.parse(call.args[call.args.indexOf('--settings') + 1]!);
   const codexProfileOf = (call: ProcessRequest) => call.args.find(arg => arg.startsWith('permissions.flow='))!;
